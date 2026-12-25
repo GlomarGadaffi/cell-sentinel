@@ -496,7 +496,7 @@ All weights and thresholds are assumed.
 |---|---|---|
 | G0 interfaces and host code | host tests pass with MSVC and GCC, Python tests pass, golden vectors match in both | fix before anything else |
 | G1 firmware links | CI build passes `radio_guard.ld` and `no_tx.cmake`; negative `no_tx` fixture fails | move buffers to PSRAM; if still no, reduce capacity |
-| G2 detection in simulation | over 20 evaluation seeds (1001-1020; tune on others): `strong_unknown`, `clone_identity`, `odd_tac` detected in at least 90 %, `drive_by` in at least 50 %; at most 1 false incident per node-week in the benign scenarios. `cautious_copy` is reported, not gated | change rules; do not go to hardware trials |
+| G2 detection in simulation | over 20 evaluation seeds not used for tuning (1001-1020 until the first review, then 3001-3020): `strong_unknown`, `clone_identity`, `odd_tac` detected in at least 90 %, `drive_by` in at least 50 %; at most 1 false incident per node-week in the benign scenarios. `cautious_copy` is reported, not gated | change rules; do not go to hardware trials |
 | G3 board | `selftest` reports 0 wrong; after start largest internal free block at least 32 KB; 24 h without reset | find the cause |
 | G4 site has something to watch | at least 2 cells with a MIB heard at the node's position, and the known-strong one in at least 90 % of passes | move antenna or node; if none, the device is not useful there |
 | G5 measurements | level: 99th percentile of a stable cell's deviation from its median below 8 dB over 72 h (else raise the jump threshold above it); watch cycle at most 60 s | change thresholds or plan |

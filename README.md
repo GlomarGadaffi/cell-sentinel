@@ -20,10 +20,12 @@ the ordinary explanations.
   RFC 4231 and SHA-256 the RFC 6234 vectors used.
 - The rule engine, the scan plan and the firmware's portable logic pass their host tests.
 - Records go through the real C rule engine into the real collector, its forwarder and dashboard.
-- In simulation, over 20 evaluation seeds, gate G2 of the architecture is met: a strong unknown cell, a cloned
-  identity, an odd tracking area and a 10-minute drive-by were each detected 20 of 20 times, with 0.075 false
-  incidents per node-week in the benign scenarios. A careful copy of a neighbouring cell was detected 1 of 20
-  times, and only because one node had never heard the real cell. A cell that disappears never raises an incident.
+- In simulation gate G2 of the architecture is met: a strong unknown cell, a cloned identity, an odd tracking
+  area and a 10-minute drive-by on a watched frequency were each detected 20 of 20 times, on the evaluation
+  seeds and on a second set run afterwards, with 0.07 and 0.10 false incidents per node-week in the benign
+  scenarios. A 2-minute drive-by was detected 10 and 7 of 20 times on a watched frequency and 5 and 4 of 20 on
+  an unwatched one. A careful copy of a neighbouring cell was detected 1 of 20 times, and not by being
+  recognised as a copy. A cell that disappears never raises an incident.
 
 ## Not proven
 
@@ -107,7 +109,7 @@ python3 -m unittest discover -s sim/tests -t .
 
 Without `CS_REPLAY` the tests of the chain through the C rule engine are skipped and say so.
 
-Measure in simulation (20 seeds took about 10 minutes with 7 jobs on a 12-thread PC):
+Measure in simulation (20 seeds took about 20 minutes with 6 jobs on a shared 12-thread PC):
 
 ```
 py -3 -m sim.e2e --replay build-host\sentinel_rules_replay.exe --seeds 1001-1020 --jobs 6 --out out.json

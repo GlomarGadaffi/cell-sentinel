@@ -18,7 +18,7 @@
   "new_small_cell": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33530,
+   "observations_per_node_week": 33531,
    "incidents": {
     "false": 0,
     "benign": 20,
@@ -40,29 +40,29 @@
     }
    },
    "delay_s_median": 30.0,
-   "delay_s_max": 510.0,
+   "delay_s_max": 150.0,
    "reason_sets": {
-    "1+4": 16,
-    "1+4+18": 4
+    "1+4": 15,
+    "1+4+18": 5
    }
   },
   "replanning": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 32404,
+   "observations_per_node_week": 32408,
    "incidents": {
-    "false": 0,
+    "false": 1,
     "benign": 116,
     "rogue": 0
    },
-   "grouping_differs_from_sim_score": 2,
-   "false_per_node_week": 0.0,
+   "grouping_differs_from_sim_score": 1,
+   "false_per_node_week": 0.016666666666666666,
    "benign_per_node_week": 1.9333333333333333,
-   "false_per_node_week_worst_seed": 0.0,
+   "false_per_node_week_worst_seed": 0.3333333333333333,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 444,
    "changes_audible": 247,
-   "changes_detected": 113,
+   "changes_detected": 114,
    "by_kind": {
     "replan_pci_new": {
      "changes": 153,
@@ -77,25 +77,26 @@
     "replan_tac": {
      "changes": 138,
      "audible": 71,
-     "detected": 46
+     "detected": 47
     }
    },
    "delay_s_median": 30.0,
-   "delay_s_max": 254887.5,
+   "delay_s_max": 439912.5,
    "reason_sets": {
     "3+7": 46,
     "1+4+8+18": 24,
     "1+4+8": 20,
     "1+4": 14,
-    "1+8+18": 5,
+    "1+8+18": 6,
     "1+4+18": 2,
-    "1+8": 2
+    "1+3+18": 1,
+    "1+8": 1
    }
   },
   "outage": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33079,
+   "observations_per_node_week": 33088,
    "incidents": {
     "false": 8,
     "benign": 0,
@@ -107,12 +108,12 @@
    "false_per_node_week_worst_seed": 1.3333333333333333,
    "seeds_above_1_false_per_node_week": 1,
    "changes": 195,
-   "changes_audible": 107,
+   "changes_audible": 106,
    "changes_detected": 0,
    "by_kind": {
     "outage": {
      "changes": 195,
-     "audible": 107,
+     "audible": 106,
      "detected": 0
     }
    },
@@ -123,7 +124,7 @@
   "event_cell": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33200,
+   "observations_per_node_week": 33210,
    "incidents": {
     "false": 0,
     "benign": 40,
@@ -145,7 +146,7 @@
     }
    },
    "delay_s_median": 30.0,
-   "delay_s_max": 600.0,
+   "delay_s_max": 30.0,
    "reason_sets": {
     "1+4+18": 36,
     "1+3+4+18": 4
@@ -154,25 +155,25 @@
   "node_moved": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33298,
+   "observations_per_node_week": 33289,
    "incidents": {
-    "false": 18,
-    "benign": 35,
+    "false": 15,
+    "benign": 38,
     "rogue": 0
    },
    "grouping_differs_from_sim_score": 0,
-   "false_per_node_week": 0.3,
-   "benign_per_node_week": 0.5833333333333334,
-   "false_per_node_week_worst_seed": 1.6666666666666667,
+   "false_per_node_week": 0.25,
+   "benign_per_node_week": 0.6333333333333333,
+   "false_per_node_week_worst_seed": 2.3333333333333335,
    "seeds_above_1_false_per_node_week": 1,
    "changes": 535,
    "changes_audible": 535,
-   "changes_detected": 47,
+   "changes_detected": 48,
    "by_kind": {
     "moved_appear": {
      "changes": 140,
      "audible": 140,
-     "detected": 23
+     "detected": 24
     },
     "moved_gone": {
      "changes": 138,
@@ -186,22 +187,23 @@
     }
    },
    "delay_s_median": 600.0,
-   "delay_s_max": 570800.0,
+   "delay_s_max": 244612.5,
    "reason_sets": {
-    "1+4+19": 18,
+    "1+4+19": 19,
     "1+4": 12,
-    "1+3+18": 5,
-    "1+4+18": 3,
-    "1+4+18+19": 3,
-    "3+9": 3,
+    "1+4+18+19": 5,
+    "1+3+18": 4,
     "1+3+4+18": 2,
-    "1+3+4": 1
+    "1+4+18": 2,
+    "3+9": 2,
+    "1+3+4": 1,
+    "3+9+19": 1
    }
   },
   "clone_identity": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33574,
+   "observations_per_node_week": 33572,
    "incidents": {
     "false": 0,
     "benign": 0,
@@ -222,22 +224,22 @@
      "detected": 20
     }
    },
-   "delay_s_median": 150.0,
+   "delay_s_median": 30.0,
    "delay_s_max": 1140.0,
    "reason_sets": {
-    "1+4+8+18": 9,
+    "1+4+8+18": 10,
     "1+4+8+15+18": 7,
-    "1+3+4+8+15+18": 3,
-    "1+3+4+8+18": 1
+    "1+3+4+8+15+18": 3
    },
    "control_compared": 20,
    "control_matches": 0,
+   "control_any_cell_matches": 0,
    "missed_seeds": []
   },
   "strong_unknown": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33168,
+   "observations_per_node_week": 33160,
    "incidents": {
     "false": 0,
     "benign": 0,
@@ -266,21 +268,22 @@
    },
    "control_compared": 20,
    "control_matches": 0,
+   "control_any_cell_matches": 0,
    "missed_seeds": []
   },
   "odd_tac": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33275,
+   "observations_per_node_week": 33277,
    "incidents": {
-    "false": 0,
+    "false": 1,
     "benign": 0,
     "rogue": 20
    },
    "grouping_differs_from_sim_score": 0,
-   "false_per_node_week": 0.0,
+   "false_per_node_week": 0.016666666666666666,
    "benign_per_node_week": 0.0,
-   "false_per_node_week_worst_seed": 0.0,
+   "false_per_node_week_worst_seed": 0.3333333333333333,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 20,
    "changes_audible": 20,
@@ -293,18 +296,19 @@
     }
    },
    "delay_s_median": 30.0,
-   "delay_s_max": 90.0,
+   "delay_s_max": 60.0,
    "reason_sets": {
     "1+3+4+18": 20
    },
    "control_compared": 20,
    "control_matches": 0,
+   "control_any_cell_matches": 0,
    "missed_seeds": []
   },
   "drive_by": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 30158,
+   "observations_per_node_week": 30143,
    "incidents": {
     "false": 1,
     "benign": 0,
@@ -325,28 +329,29 @@
      "detected": 20
     }
    },
-   "delay_s_median": 180.0,
+   "delay_s_median": 195.0,
    "delay_s_max": 300.0,
    "reason_sets": {
     "1+3+4+18": 20
    },
    "control_compared": 20,
    "control_matches": 0,
+   "control_any_cell_matches": 0,
    "missed_seeds": []
   },
   "cautious_copy": {
    "runs": 20,
    "node_weeks": 60.0,
-   "observations_per_node_week": 33102,
+   "observations_per_node_week": 33107,
    "incidents": {
-    "false": 0,
+    "false": 1,
     "benign": 0,
     "rogue": 1
    },
    "grouping_differs_from_sim_score": 0,
-   "false_per_node_week": 0.0,
+   "false_per_node_week": 0.016666666666666666,
    "benign_per_node_week": 0.0,
-   "false_per_node_week_worst_seed": 0.0,
+   "false_per_node_week_worst_seed": 0.3333333333333333,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 20,
    "changes_audible": 20,
@@ -358,13 +363,14 @@
      "detected": 1
     }
    },
-   "delay_s_median": 27040.0,
-   "delay_s_max": 27040.0,
+   "delay_s_median": 2070.0,
+   "delay_s_max": 2070.0,
    "reason_sets": {
-    "1+3": 1
+    "1+3+18": 1
    },
    "control_compared": 20,
    "control_matches": 0,
+   "control_any_cell_matches": 0,
    "missed_seeds": [
     1001,
     1002,
@@ -386,15 +392,149 @@
     1019,
     1020
    ]
+  },
+  "drive_by_unwatched": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 30160,
+   "incidents": {
+    "false": 0,
+    "benign": 0,
+    "rogue": 19
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.0,
+   "benign_per_node_week": 0.0,
+   "false_per_node_week_worst_seed": 0.0,
+   "seeds_above_1_false_per_node_week": 0,
+   "changes": 20,
+   "changes_audible": 19,
+   "changes_detected": 19,
+   "by_kind": {
+    "drive_by_unwatched": {
+     "changes": 20,
+     "audible": 19,
+     "detected": 19
+    }
+   },
+   "delay_s_median": 150.0,
+   "delay_s_max": 450.0,
+   "reason_sets": {
+    "1+3+4+15+18": 12,
+    "1+3+15+18": 7
+   },
+   "control_compared": 20,
+   "control_matches": 0,
+   "control_any_cell_matches": 0,
+   "missed_seeds": [
+    1020
+   ]
+  },
+  "drive_by_short": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 29925,
+   "incidents": {
+    "false": 1,
+    "benign": 0,
+    "rogue": 10
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.016666666666666666,
+   "benign_per_node_week": 0.0,
+   "false_per_node_week_worst_seed": 0.3333333333333333,
+   "seeds_above_1_false_per_node_week": 0,
+   "changes": 20,
+   "changes_audible": 20,
+   "changes_detected": 10,
+   "by_kind": {
+    "drive_by_short": {
+     "changes": 20,
+     "audible": 20,
+     "detected": 10
+    }
+   },
+   "delay_s_median": 52.5,
+   "delay_s_max": 90.0,
+   "reason_sets": {
+    "1+3+4+18": 7,
+    "1+3+18": 3
+   },
+   "control_compared": 20,
+   "control_matches": 0,
+   "control_any_cell_matches": 0,
+   "missed_seeds": [
+    1003,
+    1006,
+    1008,
+    1010,
+    1013,
+    1014,
+    1016,
+    1017,
+    1018,
+    1020
+   ]
+  },
+  "drive_by_unwatched_short": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 29916,
+   "incidents": {
+    "false": 0,
+    "benign": 0,
+    "rogue": 5
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.0,
+   "benign_per_node_week": 0.0,
+   "false_per_node_week_worst_seed": 0.0,
+   "seeds_above_1_false_per_node_week": 0,
+   "changes": 20,
+   "changes_audible": 6,
+   "changes_detected": 5,
+   "by_kind": {
+    "drive_by_unwatched_short": {
+     "changes": 20,
+     "audible": 6,
+     "detected": 5
+    }
+   },
+   "delay_s_median": 60.0,
+   "delay_s_max": 90.0,
+   "reason_sets": {
+    "1+3+15+18": 3,
+    "1+3+4+15+18": 2
+   },
+   "control_compared": 20,
+   "control_matches": 0,
+   "control_any_cell_matches": 0,
+   "missed_seeds": [
+    1001,
+    1004,
+    1006,
+    1007,
+    1008,
+    1009,
+    1010,
+    1011,
+    1012,
+    1013,
+    1014,
+    1015,
+    1017,
+    1018,
+    1020
+   ]
   }
  },
  "benign_pooled": {
   "runs": 120,
   "node_weeks": 360.0,
-  "false": 27,
-  "false_per_node_week": 0.075,
-  "benign": 211,
-  "benign_per_node_week": 0.5861111111111111,
+  "false": 25,
+  "false_per_node_week": 0.06944444444444445,
+  "benign": 214,
+  "benign_per_node_week": 0.5944444444444444,
   "false_many": 0,
   "false_by_cause": [
    {
@@ -406,11 +546,6 @@
     "first_cell": "not heard while learning",
     "first_reasons": "1+3",
     "incidents": 10
-   },
-   {
-    "first_cell": "not heard while learning",
-    "first_reasons": "1+4+19",
-    "incidents": 2
    }
   ]
  },

@@ -18,7 +18,7 @@
   "new_small_cell": {
    "runs": 10,
    "node_weeks": 30.0,
-   "observations_per_node_week": 32526,
+   "observations_per_node_week": 32503,
    "incidents": {
     "false": 0,
     "benign": 10,
@@ -49,15 +49,15 @@
   "replanning": {
    "runs": 10,
    "node_weeks": 30.0,
-   "observations_per_node_week": 31356,
+   "observations_per_node_week": 31349,
    "incidents": {
     "false": 0,
-    "benign": 58,
+    "benign": 59,
     "rogue": 0
    },
-   "grouping_differs_from_sim_score": 0,
+   "grouping_differs_from_sim_score": 1,
    "false_per_node_week": 0.0,
-   "benign_per_node_week": 1.9333333333333333,
+   "benign_per_node_week": 1.9666666666666666,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 219,
@@ -81,7 +81,7 @@
     }
    },
    "delay_s_median": 30.0,
-   "delay_s_max": 131512.5,
+   "delay_s_max": 314400.0,
    "reason_sets": {
     "3+7": 24,
     "1+4+8": 11,
@@ -94,7 +94,7 @@
   "outage": {
    "runs": 10,
    "node_weeks": 30.0,
-   "observations_per_node_week": 32143,
+   "observations_per_node_week": 32140,
    "incidents": {
     "false": 3,
     "benign": 0,
@@ -122,7 +122,7 @@
   "event_cell": {
    "runs": 10,
    "node_weeks": 30.0,
-   "observations_per_node_week": 32376,
+   "observations_per_node_week": 32384,
    "incidents": {
     "false": 0,
     "benign": 20,
@@ -144,7 +144,7 @@
     }
    },
    "delay_s_median": 30.0,
-   "delay_s_max": 150.0,
+   "delay_s_max": 30.0,
    "reason_sets": {
     "1+4+18": 16,
     "1+3+4+18": 4
@@ -153,17 +153,17 @@
   "node_moved": {
    "runs": 10,
    "node_weeks": 30.0,
-   "observations_per_node_week": 33100,
+   "observations_per_node_week": 33079,
    "incidents": {
-    "false": 11,
-    "benign": 26,
+    "false": 13,
+    "benign": 22,
     "rogue": 0
    },
    "grouping_differs_from_sim_score": 0,
-   "false_per_node_week": 0.36666666666666664,
-   "benign_per_node_week": 0.8666666666666667,
-   "false_per_node_week_worst_seed": 1.6666666666666667,
-   "seeds_above_1_false_per_node_week": 2,
+   "false_per_node_week": 0.43333333333333335,
+   "benign_per_node_week": 0.7333333333333333,
+   "false_per_node_week_worst_seed": 2.3333333333333335,
+   "seeds_above_1_false_per_node_week": 1,
    "changes": 262,
    "changes_audible": 262,
    "changes_detected": 24,
@@ -171,7 +171,7 @@
     "moved_appear": {
      "changes": 59,
      "audible": 59,
-     "detected": 12
+     "detected": 14
     },
     "moved_gone": {
      "changes": 57,
@@ -181,40 +181,40 @@
     "moved_level": {
      "changes": 146,
      "audible": 146,
-     "detected": 12
+     "detected": 10
     }
    },
-   "delay_s_median": 1320.0,
-   "delay_s_max": 147586.666,
+   "delay_s_median": 1350.0,
+   "delay_s_max": 370800.0,
    "reason_sets": {
-    "1+4": 9,
-    "1+4+19": 6,
-    "1+3+18": 2,
+    "1+4+19": 9,
+    "1+4": 6,
+    "1+3+18": 3,
     "1+3+4+18": 2,
     "1+4+18": 2,
-    "1+4+18+19": 2,
-    "1+3+4": 1
+    "1+3+4": 1,
+    "1+4+18+19": 1
    }
   }
  },
  "benign_pooled": {
   "runs": 60,
   "node_weeks": 180.0,
-  "false": 14,
-  "false_per_node_week": 0.07777777777777778,
-  "benign": 114,
-  "benign_per_node_week": 0.6333333333333333,
+  "false": 16,
+  "false_per_node_week": 0.08888888888888889,
+  "benign": 111,
+  "benign_per_node_week": 0.6166666666666667,
   "false_many": 0,
   "false_by_cause": [
    {
     "first_cell": "not heard while learning",
     "first_reasons": "1+4",
-    "incidents": 11
+    "incidents": 12
    },
    {
     "first_cell": "not heard while learning",
     "first_reasons": "1+3",
-    "incidents": 3
+    "incidents": 4
    }
   ]
  },

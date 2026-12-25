@@ -15,6 +15,7 @@
 #include "sf_console.h"
 #include "sf_report.h"
 #include "sf_scan.h"
+#include "sf_selftest.h"
 
 #define SN_FW_BUILD "0.1.0"
 #define SN_RULES_CELLS 128u
@@ -65,6 +66,9 @@ typedef struct {
     uint32_t watch[CS_PLAN_WATCH_MAX];
     uint8_t nadded;                /* ranges added by `plan add` */
     cs_range_t added[SN_CAP_ADDED];
+
+    cs_rules_t test_rules;         /* the self-test's own table */
+    cs_rules_cell_t test_cells[SF_SELFTEST_CELLS];
 } sn_node_t;
 
 uint64_t sn_now_ms(void);

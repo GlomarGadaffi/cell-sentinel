@@ -25,18 +25,15 @@ static void help(void)
     P("node <id> | key <64 hex> | xtal [set <ppb> | clear]\n");
 }
 
-static void selftest(const sn_node_t *n)
+static void selftest(sn_node_t *n)
 {
-    static cs_rules_t rules;
-    static cs_rules_cell_t cells[SF_SELFTEST_CELLS];
-
     if (n->radio_ok) {
         scan_selftest(); /* synthetic cells through the search; prints its own count of wrong ones */
     } else {
         P("selftest: cell search skipped, the radio did not start\n");
     }
     const cs_status_t mac = sf_selftest_hmac();
-    const cs_status_t seq = sf_selftest_rules(&rules, cells, SF_SELFTEST_CELLS);
+    const cs_status_t seq = sf_selftest_rules(&n->test_rules, n->test_cells, SF_SELFTEST_CELLS);
     P("selftest: HMAC %s (status %d), rules %s (status %d)\n", mac == CS_OK ? "ok" : "BAD", (int)mac,
       seq == CS_OK ? "ok" : "BAD", (int)seq);
 }

@@ -142,13 +142,12 @@ static bool init_rules(sn_node_t *n)
     return true;
 }
 
-/* Internal RAM left after a start-up step. The heap is four separate blocks, so the largest one matters as much as
+/* Internal RAM left after a start-up step. The heap is several separate blocks, so the largest one matters as much as
  * the total: a buffer that does not fit stops the scanner. */
 static void report_ram(const char *step, int rc)
 {
     P("ram: %s (%d): free %u, largest %u\n", step, rc, (unsigned)heap_caps_get_free_size(SN_RAM_CAPS),
       (unsigned)heap_caps_get_largest_free_block(SN_RAM_CAPS));
-    heap_caps_print_heap_info(SN_RAM_CAPS); /* DIAGNOSTIC, not for merge */
 }
 
 static void start_node(sn_node_t *n)
@@ -289,11 +288,9 @@ void app_main(void)
 {
     sdr_os_init();
     (void)esp_log_set_vprintf(sdr_console_vprintf);
-    /* Static: from the heap it takes the block that one of the scanner's 24 KB buffers needs. */
-    static StackType_t stack[SN_TASK_STACK / sizeof(StackType_t)];
-    static StaticTask_t task;
-    if (xTaskCreateStaticPinnedToCore(node_task, "sentinel", SN_TASK_STACK / sizeof(StackType_t), NULL, SN_TASK_PRIO,
-                                      stack, &task, SN_CORE) == NULL) {
-        P("cell-sentinel: the task did not start\n");
+    /* From the heap, as upstream: it lands in the 21 KB block that no scan buffer can use. A static stack came out of
+     * the one block that has to hold two of them, and the scanner did not start (seen in QEMU). */
+    if (xTaskCreatePinnedToCore(node_task, "sentinel", SN_TASK_STACK, NULL, SN_TASK_PRIO, NULL, SN_CORE) != pdPASS) {
+        P("cell-sentinel: no memory for the task\n");
     }
 }

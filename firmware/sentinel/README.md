@@ -4,9 +4,9 @@ Receive-only cell monitor for an ESP32-S3 board with PSRAM. It scans with NoMode
 (`third_party/NoModem`), feeds `components/sentinel_rules`, and reports on the serial console.
 No transmit code, Wi-Fi, Bluetooth or network option is built in; `no_tx.cmake` checks the linked image.
 
-**Status: not compiled with ESP-IDF and never run on a board.** The portable logic in `logic/` and
-`components/` is host tested; the files in `main/` were only type-checked on a PC against hand-written
-stand-ins for the ESP-IDF headers.
+**Status: compiles with ESP-IDF 6.1.1, never run on a board.** The portable logic in `logic/` and `components/` is
+host tested. The files in `main/` have no tests of their own; `tools/qemu_boot.sh` runs their start-up in QEMU as far
+as the radio's calibration and checks that the scanner's memory fits.
 
 ## Build (ESP-IDF 6.1.1)
 

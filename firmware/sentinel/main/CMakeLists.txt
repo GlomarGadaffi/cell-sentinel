@@ -25,8 +25,7 @@ set_source_files_properties("${nms}/pss.c" "${nms}/sss.c" "${nms}/synth.c" "${nm
                             PROPERTIES COMPILE_OPTIONS "-O2;-ffast-math")
 set_source_files_properties("${nms}/pss.c" PROPERTIES COMPILE_DEFINITIONS CS_REF_LEN=NR_PSS_LEN)
 
-# This project's portable code at a higher warning level (the host build of it is -Werror; none of it has been
-# compiled with the Xtensa toolchain yet).
+# This project's portable code at a higher warning level (the host build of it is -Werror).
 set_property(SOURCE ${logic_srcs} ${shared_srcs} APPEND PROPERTY COMPILE_OPTIONS "-Wextra" "-Wshadow")
 
 # scan_run() stops on any console byte, and only its printout says where the radio failed: these three calls are

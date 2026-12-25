@@ -59,6 +59,14 @@ jobs:
           cd firmware/sentinel/build
           grep -q '^#define CONFIG_SPIRAM 1' config/sdkconfig.h
           grep -q '^#define CONFIG_LTE_PHY_ANY_CELL 1' config/sdkconfig.h
+      - name: The scanner's memory fits (boot in QEMU, no radio)
+        if: matrix.console == 'uart'
+        shell: bash
+        run: |
+          python3 "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
+          apt-get update -qq && apt-get install -y -qq libsdl2-2.0-0 libslirp0 libpixman-1-0 libglib2.0-0 >/dev/null
+          . "$IDF_PATH/export.sh" >/dev/null
+          tools/qemu_boot.sh firmware/sentinel/build
       - uses: actions/upload-artifact@v4
         with:
           name: sentinel-${{ matrix.console }}

@@ -5,20 +5,25 @@ stand, and report cells that are new, moved or inconsistent, with an explained s
 LAN groups the reports into incidents and serves a dashboard. It is a basic rogue-tower detector and an RF
 change log. It is built on [NoModem](https://github.com/jonathanmuller/NoModem)'s receive-only cell scanner.
 
-**Status, 2026-12-24: host code only.** Nothing has been compiled with ESP-IDF, flashed to a board or measured
-on air. Every detection figure in this repository comes from a simulator.
+**Status, 2026-12-25: never run on a board.** The firmware compiles with ESP-IDF 6.1.1 and boots in QEMU as far as
+the radio's calibration; QEMU has no radio. Nothing has been flashed or measured on air. Every detection figure in
+this repository comes from a simulator.
 
 It cannot tell you an area is clear. It never says "IMSI catcher detected": it says "unusual", with reasons and
 the ordinary explanations.
 
 ## Proven so far
 
-"Proven" means a test or a simulation run on a PC (Windows, MSVC). Figures and commands:
-[docs/RESULTS.md](docs/RESULTS.md).
+"Proven" means a test or a simulation run on a PC (Windows with MSVC; the tests also with GCC on Ubuntu, in GitHub
+Actions). Figures and commands: [docs/RESULTS.md](docs/RESULTS.md).
 
 - The record codec: C and Python both reproduce golden frames made by a separate script; HMAC-SHA-256 passes
   RFC 4231 and SHA-256 the RFC 6234 vectors used.
 - The rule engine, the scan plan and the firmware's portable logic pass their host tests.
+- The firmware links with ESP-IDF 6.1.1 (about 400 KB), and `radio_guard.ld` and `no_tx.cmake` accept the image.
+- Booted in QEMU with 8 MB PSRAM, the scanner's large buffers all fit in internal RAM, with about 26 KB left
+  before the radio starts (`tools/qemu_boot.sh`, checked in GitHub Actions). In the first version that compiled
+  they did not fit, and the node would never have scanned.
 - Records go through the real C rule engine into the real collector, its forwarder and dashboard.
 - In simulation gate G2 of the architecture is met: a strong unknown cell, a cloned identity, an odd tracking
   area and a 10-minute drive-by on a watched frequency were each detected 20 of 20 times on each of three sets
@@ -33,10 +38,9 @@ the ordinary explanations.
 
 ## Not proven
 
-- **The firmware does not exist as a binary.** It needs ESP-IDF 6.1.1 and is meant to be built by GitHub
-  Actions; that workflow has not run. `radio_guard.ld` and `no_tx.cmake` have not checked a real image.
-- Nothing has been built with GCC yet.
-- Scan times, signal levels and their spread, frequency offsets, free RAM, stack use, SIB1 success on US
+- **The firmware has never run on an ESP32-S3.** Nothing after the start of the radio has been executed.
+- Whether internal RAM still suffices once the radio runs: the largest free block before it starts is about 7.5 KB.
+- Scan times, signal levels and their spread, frequency offsets, stack use, SIB1 success on US
   bands, and the antenna at 1.9-2.1 GHz are all unmeasured.
 - The simulator's radio model is assumed. Its false-alert and detection figures are not field figures.
 - All rule weights and thresholds are assumed. None was fitted to real data.
@@ -108,7 +112,7 @@ py -3 -m unittest discover -s collector/tests -t .
 py -3 -m unittest discover -s sim/tests -t .
 ```
 
-Linux (GCC; this is what CI runs, not yet tried):
+Linux (GCC; this is what CI runs):
 
 ```
 cmake -S host -B build-host -DCMAKE_BUILD_TYPE=RelWithDebInfo

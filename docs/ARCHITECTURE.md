@@ -98,7 +98,7 @@ At 20 cells: 5,760 observations, 1,440 heartbeats and about 600 coverage records
 bytes per row (measured on a synthetic SQLite table, `research/fleet-design.md`) 30 days is about 100 MB.
 The real schema will differ.
 
-### 4.3 Memory (from code and computed; nothing measured)
+### 4.3 Memory (from code and computed; internal RAM at start read in QEMU)
 
 | Item | Size | Where |
 |---|---:|---|
@@ -109,11 +109,15 @@ The real schema will differ.
 | 15/20 MHz turbo workspace (upstream, per decode) | 128 KB | PSRAM |
 | Rule table, 128 cells x 160 B | 20 KB | PSRAM, allocated once at start |
 | Ring, 512 slots x 205 B | 103 KB | PSRAM, allocated once at start |
-| This project's other internal static data | 14.3 KB of `.bss` (measured, PC build); the 8 KB target is not met | internal |
+| SIB1 decoder of 10 MHz cells (upstream, once) | 9 KB | internal heap, reserved at start |
+| This project's tables and node state | allocated once at start | PSRAM |
 
-The 14.3 KB is the sum of `.bss` over the objects of `firmware/sentinel/main` and `logic`, built with MSVC x64
-against stand-in ESP-IDF headers (9.3 KB of it in `sn_scan`). The ESP32-S3 link will differ and has not been
-made. Nothing was moved to PSRAM for it; that is the fallback if the image does not fit (gate G1).
+The internal heap is five separate regions (64, 37, 21, 32 and 7 KB in the QEMU boot), so a buffer can fail with
+plenty of RAM free. The first image that linked had 112 KB free at start and still could not place the second 24 KB
+scan buffer. What makes it fit: this project's tables and the node state in PSRAM, FreeRTOS and heap code in flash
+(as NoModem's `cell_tower`), the scan buffers and the SIB1 decoder taken before the radio starts, and the task stack
+from the heap, where it lands in the 21 KB region. Left after that: 26.8 KB, largest block 7.5 KB. The radio's own
+start-up takes some of it; in QEMU that cannot be seen. `tools/qemu_boot.sh` checks the fit in CI.
 
 PSRAM is required. It is needed for 15/20 MHz SIB1 anyway.
 
@@ -543,7 +547,8 @@ All weights and thresholds are assumed.
 
 ## 12. Not verified
 
-No firmware image exists (the sources are not compiled). Nothing has been measured on an ESP32-S3: timing, level and offset spread, free RAM,
+The firmware has not run on an ESP32-S3; it compiles and starts in QEMU, which has no radio. Not measured: timing,
+level and offset spread, free RAM with the radio running,
 SIB1 success on US bands (upstream reports reception in bands 1, 3 and 7 only, `NM/README.md`), and the
 antenna at 1.9-2.1 GHz. Weights, thresholds, record rates and learning time are assumptions. No published
 false-positive rate was found for a fixed broadcast-only LTE/NR monitor (`research/rogue-indicators.md`).

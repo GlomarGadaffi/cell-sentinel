@@ -53,8 +53,6 @@ jobs:
           idf.py -B build "${uart[@]}" set-target esp32s3
           idf.py -B build "${uart[@]}" build
           idf.py -B build size
-          xtensa-esp32s3-elf-nm -S --size-sort build/sentinel.elf | grep -iE " [bd] " | tail -45
-          idf.py -B build size-components | cut -c1-170 | head -60
       - name: The image was built with PSRAM and the any-cell decoders
         shell: bash
         run: |

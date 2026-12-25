@@ -1,0 +1,6 @@
+# 4 MB flash, one image. NVS is larger than upstream's: the saved baseline is one blob of up to 21 KB, and a
+# rewrite needs room for the old and the new one. Flash is written only between scans.
+# Name,   Type, SubType, Offset,  Size
+nvs,      data, nvs,     0x9000,  0x20000,
+phy_init, data, phy,     0x29000, 0x1000,
+factory,  app,  factory, 0x30000, 0x3D0000,

@@ -1,0 +1,16 @@
+# sentinel's settings, on top of NoModem's components/modem/lte_netif/sdkconfig.lte (the radio's timing was
+# calibrated with that file). These follow NoModem's apps/cell_scan/sdkconfig.defaults.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# flash: dio (qio in sdkconfig.lte): any WROOM module
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+# CONFIG_ESPTOOLPY_FLASHMODE_QIO is not set
+# the receive-only decoders for any cell (run-time REG tables, 4-port MIB)
+CONFIG_LTE_PHY_ANY_CELL=y
+# PSRAM is required by this app (rule table, frame ring, 15/20 MHz SIB1). Octal, as on N8R8 modules and the XIAO
+# ESP32S3. IGNORE_NOTFOUND: a board without it still boots, says so and does not scan.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y

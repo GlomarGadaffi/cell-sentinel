@@ -91,7 +91,9 @@ real cell, the easiest case. In the 2-minute pass on a watched frequency the tra
 Controls, using the `stable` run of the same seed, where the rogue is not on air:
 
 - any unusual event from a node that heard the rogue, in the time window a detection is counted in: none, in
-  160 cases for each set of 20 seeds (none of 40 in the 30 s run). This is the control that could have failed.
+  160 cases for each set of 20 seeds (none of 40 in the 30 s run). This is the control that could have failed,
+  except in the 15, 15 and 16 cases of the three sets where no node heard the rogue: those cannot fail, so the
+  control rests on 145, 145 and 144 cases.
 - an unusual event on the rogue's own cell: none. Only `cautious_copy` has a real cell there, so for the other
   scenarios this one cannot fail.
 

@@ -42,7 +42,8 @@ typedef struct {
     int16_t env_shift_cdb;         /* common shift that means the node's surroundings changed */
     uint8_t new_confirm;           /* sightings (distinct scan_id) before a new cell with a MIB is reported */
     uint8_t new_confirm_no_mib;    /* the same, without a MIB */
-    uint8_t change_confirm;        /* consecutive sightings before a change on a known cell is reported */
+    uint8_t change_confirm;        /* sightings that differ before a change on a known cell is reported, 1..8:
+                                    * among its last 8 for broadcast values, consecutive for level and frequency */
     uint8_t absent_misses;         /* covering scans in a row without it before ABSENT */
     uint8_t absent_presence_pct;   /* learned presence needed before ABSENT, 0..100 */
     uint8_t short_lived_misses;    /* covering scans in a row without a new cell before it is retired */
@@ -61,7 +62,7 @@ cs_status_t cs_rules_default_config(cs_rules_config_t *cfg);
 
 /* Starts empty, in learning mode. cfg is copied; cells[0..capacity) stays owned by the caller and must
  * live as long as the engine. 1 <= capacity <= CS_RULES_CELLS_LIMIT. CS_ERR_VALUE: bad config (a zero
- * confirm or miss count, presence over 100, nplan over CS_RULES_PLAN_MAX, lo > hi). */
+ * confirm or miss count, change_confirm over 8, presence over 100, nplan over CS_RULES_PLAN_MAX, lo > hi). */
 cs_status_t cs_rules_init(cs_rules_t *r, const cs_rules_config_t *cfg, cs_rules_cell_t *cells, uint16_t capacity);
 
 /* true: (re)enter learning, keeping what is known and restarting the learning clock. Learning turns every
@@ -69,9 +70,12 @@ cs_status_t cs_rules_init(cs_rules_t *r, const cs_rules_config_t *cfg, cs_rules_
 cs_status_t cs_rules_set_learning(cs_rules_t *r, bool learning);
 
 /* One observation. At most one event: *have_event tells whether *ev was filled. obs must satisfy the
- * strict rules of cell_record.h (CS_ERR_VALUE, engine unchanged). CS_ERR_SPACE: the table is full and the
- * cell could not be added (counted in status.table_full; learned cells are never evicted, the oldest
- * unconfirmed one is). Missing details (no MIB, no SIB1) never count as a change. */
+ * strict rules of cell_record.h (CS_ERR_VALUE, engine unchanged). Missing details (no MIB, no SIB1) never
+ * count as a change.
+ * The table: learning leaves capacity / 8 slots free. With no free slot a new cell takes the place of a pending
+ * cell that is gone, else of a learned cell unheard for 3 days, else of the weakest pending cell if the new one
+ * is stronger (or as strong, against an unconfirmed one). CS_ERR_SPACE: none of these, the cell was not added.
+ * status.table_full counts those refusals and every learned or confirmed cell that had to go. */
 cs_status_t cs_rules_observe(cs_rules_t *r, const cs_obs_t *obs, uint64_t now_ms, cs_event_t *ev,
                              bool *have_event);
 

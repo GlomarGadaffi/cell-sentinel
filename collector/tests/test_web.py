@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import contextlib
+import dataclasses
 import http.client
 import io
 import re
@@ -9,10 +10,12 @@ import urllib.parse
 from collector import __main__ as cli
 from collector.health import Counters
 from collector.keys import NodeKey
+from collector.record import cr
 from collector.store import Store
 from collector.web import WebServer
 
-from .support import KEY, Clock, event, frame, header, heartbeat, observation, temp_dir
+from .support import (GOLDEN_COVERAGE, KEY, Clock, event, frame, header, heartbeat, observation, plmn,
+                      temp_dir)
 
 EVIL = '<script>alert("x")</script>\'&'
 BUILD = "<img src=x>"
@@ -110,6 +113,37 @@ class Pages(Base):
         for host in ("evil.example", "127.0.0.1:1", ""):
             self.assertEqual(self.request("GET", "/", host=host)[0], 403, host)
         self.assertEqual(self.request("GET", "/", host=f"localhost:{self.port}")[0], 200)
+
+
+class WhatTheNodeCouldNotDo(Base):
+    def put(self, seq, rtype, body):
+        hdr = header(rtype, seq=seq, uptime=2000 + seq)
+        self.assertTrue(self.store.ingest(hdr, body, frame(hdr, body)).stored)
+
+    def test_every_listed_network_is_shown(self):
+        body = dataclasses.replace(observation(), plmn=[plmn(), plmn(999, 99)])
+        self.put(3, 1, body)
+        _, _, text = self.request("GET", "/cells")
+        self.assertIn("001-01, 999-99", text)
+
+    def test_a_full_rule_table_is_a_warning(self):
+        _, _, text = self.request("GET", "/nodes")
+        self.assertNotIn("rule table has been full", text)
+        self.put(3, 3, heartbeat(flags=0x0E))
+        _, _, text = self.request("GET", "/nodes")
+        self.assertIn("rule table has been full", text)
+
+    def test_a_scan_that_stopped_early_is_shown(self):
+        _, _, text = self.request("GET", "/nodes")
+        self.assertNotIn("did not look everywhere", text)
+        golden = cr.decode(GOLDEN_COVERAGE, KEY)[1]
+        self.put(3, 2, golden)
+        _, _, text = self.request("GET", "/nodes")
+        self.assertNotIn("did not look everywhere", text)
+        self.put(4, 2, dataclasses.replace(golden, flags=0x06))
+        _, _, text = self.request("GET", "/nodes")
+        self.assertIn("did not look everywhere", text)
+        self.assertIn("scanner&#x27;s cell table filled", text)
 
 
 class Changes(Base):

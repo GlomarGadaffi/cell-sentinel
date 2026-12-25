@@ -80,6 +80,9 @@ static void status(const sn_node_t *n)
     P("%s, learned for %llu s; cells %u/%u (%u in the baseline), table full %lu, events lost %lu\n",
       st.learning ? "learning" : "watching", (unsigned long long)(st.learned_ms / 1000u), (unsigned)st.cells,
       (unsigned)st.capacity, (unsigned)st.learned, (unsigned long)st.table_full, (unsigned long)st.events_dropped);
+    if (!sf_baseline_may_autosave(&n->baseline)) {
+        P("the stored baseline could not be read and is kept; a `learn` command replaces it\n");
+    }
     for (uint16_t i = 0; i < st.cells && i < SN_RULES_CELLS; i++) {
         if (cs_rules_cell_at(&n->rules, i, &info) == CS_OK) {
             show_cell(&info);
@@ -110,6 +113,7 @@ static void learn(sn_node_t *n, const sf_cmd_t *cmd)
         return;
     }
     n->was_learning = sn_learning(n);
+    sf_baseline_decided(&n->baseline);
     sn_save_rules(n); /* an operator's decision must survive a reset */
     P("learn: done, %s\n", n->was_learning ? "learning" : "watching");
 }

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../../firmware/sentinel/logic/sf_baseline.c"
 #include "../../firmware/sentinel/logic/sf_console.c"
 #include "../../firmware/sentinel/logic/sf_report.c"
 #include "../../firmware/sentinel/logic/sf_scan.c"
@@ -525,6 +526,94 @@ static void test_commands(void)
     CHECK(refused("one two three four five six seven"));
 }
 
+/* scan_run's loop as NoModem scan.c:431-462 has it, reduced to what decides where it stops: 100 kHz points, at
+ * most 6 cells a point, a full table ends the call before the next point. `per[i]` cells sit on point i.
+ * Returns the cells found, *highest their largest frequency, *reached whether the target's point was scanned. */
+static uint32_t fake_scan(const uint8_t *per, uint32_t base, uint32_t lo, uint32_t hi, uint32_t target,
+                          uint32_t *highest, bool *reached)
+{
+    uint32_t n = 0;
+    *highest = 0;
+    for (uint32_t khz = lo; khz <= hi && n < 32U; khz += 100U) {
+        for (uint32_t i = 0; i < per[(khz - base) / 100U] && i < 6U && n < 32U; i++) {
+            n++;
+            *highest = khz;
+        }
+        if (khz == target) {
+            *reached = true;
+        }
+    }
+    return n;
+}
+
+/* Calls made to cover the range; *reached as above, *more: the last call still had to be resumed. */
+static uint32_t scan_range(const uint8_t *per, uint32_t lo, uint32_t hi, uint32_t target, bool *reached, bool *more)
+{
+    uint32_t calls = 0;
+    uint32_t at = lo;
+    *reached = false;
+    *more = true;
+    while (*more && calls < SF_SCAN_CALLS_MAX) {
+        uint32_t highest = 0;
+        const uint32_t n = fake_scan(per, lo, at, hi, target, &highest, reached);
+        uint32_t next = 0;
+        calls++;
+        *more = sf_scan_resume(n, 32U, highest, at, hi, &next);
+        if (*more) {
+            CHECK(next > at && next <= hi);
+            at = next;
+        }
+    }
+    return calls;
+}
+
+static void test_resume_after_a_full_table(void)
+{
+    static uint8_t per[100];
+    const uint32_t lo = 1930000U;
+    const uint32_t hi = 1939900U;
+    const uint32_t target = 1939000U;
+    bool reached = false;
+    bool more = false;
+    uint32_t next = 0;
+
+    memset(per, 0, sizeof(per));
+    CHECK(scan_range(per, lo, hi, target, &reached, &more) == 1U && reached && !more);
+
+    memset(per, 6, 6); /* 36 decoys below the target */
+    CHECK(scan_range(per, lo, hi, target, &reached, &more) == 2U);
+    CHECK(reached && !more);
+
+    memset(per, 6, sizeof(per)); /* decoys everywhere: bounded, and said to be incomplete */
+    CHECK(scan_range(per, lo, hi, target, &reached, &more) == SF_SCAN_CALLS_MAX);
+    CHECK(!reached && more);
+
+    CHECK(!sf_scan_resume(31U, 32U, 1935000U, lo, hi, &next)); /* not full */
+    CHECK(sf_scan_resume(32U, 32U, hi, lo, hi, &next) && next == hi); /* filled on the last point */
+    CHECK(!sf_scan_resume(32U, 32U, lo, lo, hi, &next)); /* no progress: never loops */
+    CHECK(!sf_scan_resume(32U, 32U, hi + 100U, lo, hi, &next));
+    CHECK(!sf_scan_resume(32U, 32U, 1935000U, lo, hi, NULL));
+}
+
+static void test_baseline_that_cannot_be_read(void)
+{
+    static const cs_status_t fine[] = {CS_OK, CS_ERR_EMPTY};
+    static const cs_status_t broken[] = {CS_ERR_STATE, CS_ERR_SPACE, CS_ERR_VALUE, CS_ERR_ARG};
+    for (size_t i = 0; i < sizeof(fine) / sizeof(fine[0]); i++) {
+        sf_baseline_t b = {false};
+        sf_baseline_loaded(&b, fine[i]);
+        CHECK(sf_baseline_may_autosave(&b));
+    }
+    for (size_t i = 0; i < sizeof(broken) / sizeof(broken[0]); i++) {
+        sf_baseline_t b = {false};
+        sf_baseline_loaded(&b, broken[i]);
+        CHECK(!sf_baseline_may_autosave(&b)); /* the stored copy stays */
+        sf_baseline_decided(&b);
+        CHECK(sf_baseline_may_autosave(&b));
+    }
+    CHECK(!sf_baseline_may_autosave(NULL));
+}
+
 int main(void)
 {
     test_map_lte();
@@ -536,6 +625,8 @@ int main(void)
     test_seen();
     test_line();
     test_commands();
+    test_resume_after_a_full_table();
+    test_baseline_that_cannot_be_read();
     printf("%d failures\n", failures);
     return failures == 0 ? 0 : 1;
 }

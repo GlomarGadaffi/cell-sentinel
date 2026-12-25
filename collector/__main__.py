@@ -90,6 +90,10 @@ def main(argv=None):
         found = store.reset_node(args.reset_node)
         store.close()
         print(f"node {args.reset_node}: " + ("replay state cleared" if found else "not in the database"))
+        if found:
+            print("If its storage was erased, give the node a new key, and put it in the keys file, before it "
+                  "reconnects. With the old key one captured or queued old frame restores the old replay state, "
+                  "and the node's new records are then discarded.")
         return 0 if found else 1
     counters = Counters()
     ingest = IngestServer(args.ingest, store, keys, counters)

@@ -34,7 +34,8 @@ from sim.scenarios import SCENARIOS
 
 BASE_MS = 1_700_000_000_000         # the collector's wall clock at node uptime 0 (arbitrary)
 BENIGN = ("stable", "new_small_cell", "replanning", "outage", "event_cell", "node_moved")
-ROGUE = ("clone_identity", "strong_unknown", "odd_tac", "drive_by", "cautious_copy")
+ROGUE = ("clone_identity", "strong_unknown", "odd_tac", "drive_by", "cautious_copy", "drive_by_unwatched",
+         "drive_by_short", "drive_by_unwatched_short")
 ALL = BENIGN + ROGUE
 
 
@@ -168,8 +169,10 @@ def _rate(count, weeks):
 
 
 def aggregate(results):
-    """Per scenario and pooled figures. The control for a rogue change is the stable run of the same seed: an
-    unusual event there that would match the change did so without the rogue being on air."""
+    """Per scenario and pooled figures. The controls for a rogue change use the stable run of the same seed, where
+    the rogue is not on air. control_matches: an unusual event there on the rogue's own cell key; unless the rogue
+    copies a real cell there is no such cell, so it cannot fail. control_any_cell_matches: any unusual event there
+    from a node that heard the rogue, in the time window a detection is counted in."""
     stable = {r["seed"]: r["unusual"] for r in results if r["scenario"] == "stable"}
     table = {}
     for name in ALL:
@@ -206,7 +209,7 @@ def aggregate(results):
                 reasons[key] = reasons.get(key, 0) + 1
             row["reason_sets"] = dict(sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0])))
         if name in ROGUE:
-            by_chance = compared = 0
+            by_chance = any_cell = compared = 0
             for r in runs:
                 if r["seed"] not in stable:
                     continue
@@ -214,8 +217,12 @@ def aggregate(results):
                     truth = dict(truth, audible_nodes=c["audible_nodes"])
                     compared += 1
                     by_chance += any(score._matches(e, truth, r["duration_ms"]) for e in stable[r["seed"]])
+                    any_cell += any(score._matches(dict(e, rat=truth["rat"], freq_khz=truth["freq_khz"],
+                                                        pci=truth["pci"]), truth, r["duration_ms"])
+                                    for e in stable[r["seed"]])
             row["control_compared"] = compared
             row["control_matches"] = by_chance
+            row["control_any_cell_matches"] = any_cell
             row["missed_seeds"] = [r["seed"] for r in runs if not all(c["detected"] for c in r["changes"])]
         table[name] = row
 

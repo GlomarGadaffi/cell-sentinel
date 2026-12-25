@@ -36,6 +36,15 @@ typedef struct {
     uint32_t cell_id;
 } sf_lte_cell_t;
 
+/* One scan_run call stops at the first raster point after its cell table has filled (NoModem scan.c, scan_stop),
+ * so enough cells low in a range hide everything above them. True when the range has to be resumed: found is
+ * cells_max and the call did not reach past lo_khz only. *next_lo_khz is then highest_khz (the largest frequency
+ * of the cells returned): that point is scanned again, because cells beyond the table were dropped there.
+ * The caller makes at most SF_SCAN_CALLS_MAX calls for one range. */
+#define SF_SCAN_CALLS_MAX 4u
+bool sf_scan_resume(uint32_t found, uint32_t cells_max, uint32_t highest_khz, uint32_t lo_khz, uint32_t hi_khz,
+                    uint32_t *next_lo_khz);
+
 /* The same for struct nr_cell and nr_scan's result (NoModem apps/cell_scan/main/cell_search.h, nr_scan.c). */
 typedef struct {
     int32_t khz;           /* SSB frequency */

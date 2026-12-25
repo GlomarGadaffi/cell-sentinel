@@ -156,6 +156,16 @@ cs_status_t sf_obs_from_nr(const sf_nr_cell_t *in, uint32_t scan_id, uint8_t rx_
     return CS_OK;
 }
 
+bool sf_scan_resume(uint32_t found, uint32_t cells_max, uint32_t highest_khz, uint32_t lo_khz, uint32_t hi_khz,
+                    uint32_t *next_lo_khz)
+{
+    if (next_lo_khz == NULL || found < cells_max || highest_khz <= lo_khz || highest_khz > hi_khz) {
+        return false;
+    }
+    *next_lo_khz = highest_khz;
+    return true;
+}
+
 cs_status_t sf_stats_reset(sf_stats_t *s)
 {
     if (s == NULL) {

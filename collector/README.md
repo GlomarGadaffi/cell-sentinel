@@ -31,12 +31,15 @@ acknowledged) and counted as database errors. The cap does not include SQLite's 
 
 After erasing a node's storage, run `py -3 -m collector --db FILE --reset-node ID`. Until then its records
 are refused as replays; the forwarder is still sent an ACK for them, so **they are discarded, not held**.
+Give the node a new key when you reset it, and put it in the keys file before it reconnects: with the old key
+one captured or queued old frame restores the old replay state.
 
 ## Choices the architecture document does not make
 
 - An authenticated frame whose payload breaks the strict rules is counted, acknowledged and not stored, so
   that it cannot block the node's queue.
-- A closed incident absorbs repeat events. A reason or a cell it has not seen reopens it.
+- A closed incident absorbs repeat events. A cell it has not seen reopens it, and so does a reason, identity
+  or listed network that this cell has not shown before.
 - A "many cells changed" incident takes the node's events out of the single-cell incidents they were in.
 - An incident keeps at most 200 events: the first 100 and the latest 100.
 - Times are estimated as the smallest (receive time - node uptime) seen in a boot, plus uptime. If the

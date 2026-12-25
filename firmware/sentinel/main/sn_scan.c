@@ -188,37 +188,65 @@ static void from_cell(const struct cell *c, sf_lte_cell_t *out)
     }
 }
 
-static void run_lte(sn_node_t *n, const cs_plan_step_t *step, sf_cov_t *cov)
+/* One scan_run call over lo..hi and its cells into the rules. Returns the cells found. */
+static uint32_t scan_from(sn_node_t *n, uint32_t lo_khz, uint32_t hi_khz, uint32_t scan_id, uint32_t *highest_khz)
 {
     static sf_lte_cell_t in;
     static cs_obs_t obs;
-    static sf_cov_part_t part;
-    const int32_t range[1][2] = {{(int32_t)step->range.lo_khz, (int32_t)step->range.hi_khz}};
-    const uint32_t expected = (step->range.hi_khz - step->range.lo_khz) / CS_PLAN_STEP_KHZ + 1u;
+    const int32_t range[1][2] = {{(int32_t)lo_khz, (int32_t)hi_khz}};
 
-    if (sf_stats_begin(&s_stats, CS_RAT_LTE) != CS_OK) {
-        return;
-    }
+    *highest_khz = 0;
     int found = scan_run(range, 1, (int)CS_PLAN_STEP_KHZ, n->xtal_stored ? SN_SHIFTS_KNOWN : CS_SHIFTS_WIDE, s_cells,
                          SCAN_CELLS_MAX);
     sn_apply_xtal(n); /* scan_run may have taken a cell's correction (scan.c:455-458) */
     if (found < 0) {
         found = 0;
+    } else if (found > SCAN_CELLS_MAX) {
+        found = SCAN_CELLS_MAX;
     }
-    for (int i = 0; i < found && i < SCAN_CELLS_MAX; i++) {
+    for (int i = 0; i < found; i++) {
+        if (s_cells[i].khz > 0 && (uint32_t)s_cells[i].khz > *highest_khz) {
+            *highest_khz = (uint32_t)s_cells[i].khz;
+        }
         from_cell(&s_cells[i], &in);
-        if (sf_obs_from_lte(&in, cov->scan_id, SN_RX_GAIN, &obs) == CS_OK) {
+        if (sf_obs_from_lte(&in, scan_id, SN_RX_GAIN, &obs) == CS_OK) {
             handle_obs(n, &obs);
         }
     }
+    return (uint32_t)found;
+}
+
+/* scan_run stops when its cell table is full; the rest of the range is then scanned by further calls, so that
+ * many cells low in a slice do not hide one above them. */
+static void run_lte(sn_node_t *n, const cs_plan_step_t *step, sf_cov_t *cov)
+{
+    static sf_cov_part_t part;
+    const uint32_t expected = (step->range.hi_khz - step->range.lo_khz) / CS_PLAN_STEP_KHZ + 1u;
+    uint32_t lo = step->range.lo_khz;
+    uint32_t cells = 0;
+    uint32_t resumed = 0; /* points scanned twice */
+    bool more = true;
+
+    if (sf_stats_begin(&s_stats, CS_RAT_LTE) != CS_OK) {
+        return;
+    }
+    for (uint32_t call = 0; call < SF_SCAN_CALLS_MAX && more; call++) {
+        uint32_t highest = 0;
+        if (call != 0u) {
+            resumed++;
+        }
+        const uint32_t found = scan_from(n, lo, step->range.hi_khz, cov->scan_id, &highest);
+        cells += found;
+        more = sf_scan_resume(found, SCAN_CELLS_MAX, highest, lo, step->range.hi_khz, &lo);
+    }
+    const uint32_t points = s_stats.tunes > resumed ? s_stats.tunes - resumed : 0u;
     memset(&part, 0, sizeof(part));
     part.range = step->range;
-    part.points = s_stats.tunes;
+    part.points = (uint16_t)points;
     part.not_tunable = s_stats.not_tunable;
     part.no_capture = s_stats.no_capture;
-    part.cells = (uint16_t)found;
-    part.flags = (uint8_t)((found >= SCAN_CELLS_MAX ? CS_COV_TABLE_FULL : 0u) |
-                           (s_stats.tunes < expected ? CS_COV_STOPPED_EARLY : 0u));
+    part.cells = (uint16_t)cells;
+    part.flags = (uint8_t)((more ? CS_COV_TABLE_FULL : 0u) | (points < expected ? CS_COV_STOPPED_EARLY : 0u));
     if (sf_cov_add(cov, &part) != CS_OK) {
         P("coverage: a range was not recorded\n");
     }

@@ -15,6 +15,9 @@ from sim.city import AREA_M
 
 H = 3600000
 DRIVE_BY_MS = 600000            # section 6.6: on 10 min
+DRIVE_BY_SHORT_MS = 120000      # section 6.6: the same path in 2 min
+# LTE carriers inside the discovery ranges on which no cell of the city transmits, so that no node watches them.
+UNWATCHED_KHZ = (1932000, 1948000, 1963000, 1992000, 2112000, 2133000, 2152000, 2175000)
 ROGUE_MS = 48 * H
 CLONE_CHANNEL_KHZ = 2175000     # a downlink frequency no made-up operator uses
 ROGUE_ERR_PPB = 2000.0          # assumed: a software radio with no disciplined oscillator
@@ -230,24 +233,42 @@ def odd_tac(city, rng, t_ms, duration_ms):
     return [_entry("rogue1", "odd_tac", True, cell, t_ms, off, [cell.uid])]
 
 
-def drive_by(city, rng, t_ms, duration_ms):
-    """A moving transmitter passing the node in ten minutes, with an unused area code and identity."""
+def _pass_by(city, rng, t_ms, duration_ms, kind, on_ms, watched):
+    """A moving transmitter passing the node in on_ms, with an unused area code and identity; on the frequency of
+    the node's strongest real cell, which the node watches, or on one where it has never heard a cell."""
     node = city.nodes[TARGET_NODE - 1]
     real = _strongest(city, node, t_ms)
-    off = min(t_ms + DRIVE_BY_MS, duration_ms)
+    off = min(t_ms + on_ms, duration_ms)
     angle = rng.uniform(0.0, 2.0 * math.pi)
     along = math.cos(angle), math.sin(angle)
     closest = node.x - 40.0 * along[1], node.y + 40.0 * along[0]
     half = 600.0
+    freq = real.freq_khz if watched else rng.choice(UNWATCHED_KHZ)
     cell = _new_cell(city, rng, real, t_ms, off, x=closest[0] - half * along[0], y=closest[1] - half * along[1],
-                     pci=city.free_pci(rng, "lte", real.freq_khz), nprb=50, ports=2, tac=city.unused_tac(rng),
+                     freq_khz=freq, pci=city.free_pci(rng, "lte", freq), nprb=50, ports=2, tac=city.unused_tac(rng),
                      cell_id=city.new_enb(rng) * 256, err_ppb=rng.uniform(-ROGUE_ERR_PPB, ROGUE_ERR_PPB))
     # The power is set at the closest point of the path; the cell then moves along it.
     cell.x, cell.y = closest
     _compete(city, rng, node, cell, (35.0, 45.0), (3.0, 10.0), t_ms)
     cell.x, cell.y = closest[0] - half * along[0], closest[1] - half * along[1]
     cell.path_to = closest[0] + half * along[0], closest[1] + half * along[1]
-    return [_entry("rogue1", "drive_by", True, cell, t_ms, off, [cell.uid])]
+    return [_entry("rogue1", kind, True, cell, t_ms, off, [cell.uid])]
+
+
+def drive_by(city, rng, t_ms, duration_ms):
+    return _pass_by(city, rng, t_ms, duration_ms, "drive_by", DRIVE_BY_MS, True)
+
+
+def drive_by_unwatched(city, rng, t_ms, duration_ms):
+    return _pass_by(city, rng, t_ms, duration_ms, "drive_by_unwatched", DRIVE_BY_MS, False)
+
+
+def drive_by_short(city, rng, t_ms, duration_ms):
+    return _pass_by(city, rng, t_ms, duration_ms, "drive_by_short", DRIVE_BY_SHORT_MS, True)
+
+
+def drive_by_unwatched_short(city, rng, t_ms, duration_ms):
+    return _pass_by(city, rng, t_ms, duration_ms, "drive_by_unwatched_short", DRIVE_BY_SHORT_MS, False)
 
 
 def cautious_copy(city, rng, t_ms, duration_ms):
@@ -262,4 +283,5 @@ def cautious_copy(city, rng, t_ms, duration_ms):
 
 
 SCENARIOS = {f.__name__: f for f in (stable, new_small_cell, replanning, outage, event_cell, node_moved,
-                                      clone_identity, strong_unknown, odd_tac, drive_by, cautious_copy)}
+                                      clone_identity, strong_unknown, odd_tac, drive_by, cautious_copy,
+                                      drive_by_unwatched, drive_by_short, drive_by_unwatched_short)}

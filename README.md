@@ -40,7 +40,14 @@ the ordinary explanations.
 ## Known gaps
 
 - After a node's storage is erased, the collector refuses its records as replays but still acknowledges them,
-  so they are discarded until `--reset-node` is run.
+  so they are discarded until `--reset-node` is run. Give the node a new key then: with the old key a captured
+  old frame puts it back into that state.
+- A clone of a learned TDD cell that only is stronger is logged and never reported, and an NR cell needs
+  level, MIB and barred all to differ. A change of frame layout is not a rule.
+- A changed identity, width or port count needs 2 differing sightings among the last 8; a transmitter seen
+  less often than that against the real cell is not reported. Level and frequency changes need 2 in a row.
+- Enough strong transmitters fill the 128-cell rule table and hide weaker new cells; the node then says so.
+  An NR band with more than 32 cells is not searched past them.
 - The node sends no heartbeat during an NR scan step, which may take minutes; the collector may show it as
   silent.
 - The crystal correction needs 3 cells with a precise measurement; with fewer it must be set by hand.
@@ -114,7 +121,8 @@ makes no outbound connection and looks no cell up anywhere.
 ## Limits and rules of use
 
 - Receive only. The build is meant to fail if transmit code of the SDR, Wi-Fi, Bluetooth or ESP-NOW is linked.
-  `force_txon_mode` stays linked and uncalled, and whether the PHY calibration at boot radiates has not been
+  `force_txon_mode` is linked and called by the receive path, only to force transmit off; the call that turns
+  it on is in code the build check rejects. Whether the PHY calibration at boot radiates has not been
   measured.
 - Scan data says where your nodes are. Keep it on your LAN.
 - Check what the law where you are says about receiving cell broadcasts before you run a node. This project

@@ -95,7 +95,8 @@ static bool alloc_storage(sn_node_t *n)
 }
 
 /* A baseline that may exist but cannot be used must not be replaced by learning whatever is on air now: the node
- * then watches with an empty baseline, which is noisy, until the operator says `learn on`. */
+ * then watches with an empty baseline, which is noisy, and leaves the stored copy alone until the operator
+ * decides with a `learn` command (sf_baseline.h). */
 static void load_baseline(sn_node_t *n)
 {
     size_t len = 0;
@@ -107,11 +108,13 @@ static void load_baseline(sn_node_t *n)
     if (st == CS_OK) {
         st = cs_rules_load(&n->rules, n->save_buf, len);
     }
+    sf_baseline_loaded(&n->baseline, st);
     if (st == CS_OK) {
         P("baseline: loaded\n");
         return;
     }
-    P("baseline: cannot be read (status %d); watching with an empty one. `learn on` learns again\n", (int)st);
+    P("baseline: cannot be read (status %d); watching with an empty one, not saved over the stored one\n", (int)st);
+    P("baseline: `learn on` learns again; any `learn` command then saves over the stored one\n");
     st = cs_rules_set_learning(&n->rules, false);
     if (st != CS_OK) {
         P("baseline: cannot leave learning (status %d)\n", (int)st);
@@ -209,6 +212,11 @@ static void heartbeat(sn_node_t *n)
         hb.rules_cells_max = st.capacity;
         hb.events_dropped = st.events_dropped;
         hb.flags |= st.learning ? CS_HB_LEARNING : 0u;
+        hb.flags |= st.table_full != 0u ? CS_HB_TABLE_FULL : 0u;
+        if (st.table_full != n->table_full_said) {
+            n->table_full_said = st.table_full;
+            P("rules: table full %lu times; a cell may go unreported\n", (unsigned long)st.table_full);
+        }
     }
     hb.flags |= n->xtal_stored ? CS_HB_XTAL_STORED : 0u;
     hb.flags |= heap_caps_get_total_size(MALLOC_CAP_SPIRAM) != 0u ? CS_HB_PSRAM : 0u;
@@ -245,7 +253,8 @@ static void node_task(void *arg)
         }
         /* flash is written here, between scans */
         const bool learning = sn_learning(n);
-        if ((n->was_learning && !learning) || sn_now_ms() - n->save_ms >= SN_SAVE_PERIOD_MS) {
+        if (sf_baseline_may_autosave(&n->baseline) &&
+            ((n->was_learning && !learning) || sn_now_ms() - n->save_ms >= SN_SAVE_PERIOD_MS)) {
             sn_save_rules(n);
         }
         n->was_learning = learning;

@@ -547,14 +547,15 @@ static void test_identity_changed(void)
     CHECK(find_cell(&g_fx, MHZ(1940), 10, &info) && info.learned && info.cell_id == 1001u); /* baseline kept */
 
     setup(&g_fx, b); /* benign: one odd decode, then the usual value again */
-    for (i = 0; i < 4; i++) {
-        CHECK(with(&g_fx, b, 0, x) == 0u);
+    CHECK(with(&g_fx, b, 0, x) == 0u);
+    for (i = 0; i < 8; i++) {
         CHECK(with(&g_fx, b, 0, b[0]) == 0u);
     }
 
-    setup(&g_fx, b); /* two different odd values are not a confirmed change */
+    setup(&g_fx, b); /* two different odd values: both differ from the baseline, the latest is reported */
     CHECK(with(&g_fx, b, 0, x) == 0u);
-    CHECK(with(&g_fx, b, 0, sib(b[0], 1, 1, 100, 6001)) == 0u);
+    CHECK(with(&g_fx, b, 0, sib(b[0], 1, 1, 100, 6001)) == 1u);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_IDENTITY_CHANGED)->observed == 6001);
 
     setup(&g_fx, b); /* a scan without SIB1 neither confirms nor resets */
     plain = lte(MHZ(1940), 10, -5000);
@@ -577,7 +578,6 @@ static void test_plmn_changed(void)
 {
     cs_obs_t b[3], x, four[4];
     cs_rules_config_t c;
-    unsigned i;
     g_test = "plmn_changed";
 
     setup(&g_fx, b); /* suspicious: unknown operator on a known cell */
@@ -601,13 +601,6 @@ static void test_plmn_changed(void)
     CHECK(round_of(&g_fx, four, 4) == 1u);
     CHECK(g_fx.ev[0].reason_mask == BIT(CS_RSN_PLMN_CHANGED) && g_fx.ev[0].score == 4u);
 
-    setup(&g_fx, b); /* benign: the second PLMN of the list changes */
-    x = b[0];
-    x.nplmn = 2;
-    x.plmn[1] = plmn2(999, 1);
-    for (i = 0; i < 4; i++) {
-        CHECK(with(&g_fx, b, 0, x) == 0u);
-    }
 }
 
 static void test_tac_changed(void)
@@ -806,8 +799,8 @@ static void test_width_and_ports(void)
     CHECK(reason(&g_fx.ev[0], CS_RSN_PORTS_CHANGED)->expected == 2);
 
     setup(&g_fx, b); /* benign: one odd MIB between good ones */
-    for (i = 0; i < 4; i++) {
-        CHECK(with(&g_fx, b, 0, x) == 0u);
+    CHECK(with(&g_fx, b, 0, x) == 0u);
+    for (i = 0; i < 8; i++) {
         CHECK(with(&g_fx, b, 0, b[0]) == 0u);
     }
 
@@ -851,7 +844,7 @@ static void test_barred(void)
     CHECK(with(&g_fx, b, 0, x) == 0u);
     CHECK(with(&g_fx, b, 0, plain) == 0u);
     CHECK(with(&g_fx, b, 0, b[0]) == 0u);
-    CHECK(with(&g_fx, b, 0, x) == 0u); /* the run was broken by a SIB1 that was not barred */
+    CHECK(with(&g_fx, b, 0, x) == 1u); /* two of the last three SIB1s were barred */
 }
 
 static void test_nr(void)
@@ -1228,11 +1221,11 @@ static void test_gradual_change(void)
     g_test = "gradual_change";
     setup(&g_fx, b);
     x = b[0];
-    for (i = 0; i < 300; i++) { /* 30 dB over 300 scans: a season, not a jump */
-        x.signal_cdb = (int16_t)(-5000 + (int)i * 10);
+    for (i = 0; i < 300; i++) { /* 2.99 dB over 300 scans is followed */
+        x.signal_cdb = (int16_t)(-5000 + (int)i);
         CHECK(with(&g_fx, b, 0, x) == 0u);
     }
-    CHECK(find_cell(&g_fx, MHZ(1940), 10, &info) && info.level_cdb > -2500 && info.level_cdb <= -2000);
+    CHECK(find_cell(&g_fx, MHZ(1940), 10, &info) && info.level_cdb > -4800 && info.level_cdb <= -4700);
 
     setup(&g_fx, b); /* a sudden step is not absorbed into the baseline */
     x = b[0];
@@ -1250,6 +1243,238 @@ static void test_gradual_change(void)
         CHECK(with(&g_fx, b, 0, x) == 0u);
     }
     CHECK(find_cell(&g_fx, MHZ(1940), 10, &info) && info.level_cdb == -2000);
+}
+
+/* ---- evasion: a rogue that keeps the engine from confirming, counting or storing it -------------- */
+
+/* Events with `code` over `n` rounds in which cell 0 of the neighbourhood shows seq[i % len]. */
+static unsigned replay_cell0(fx_t *f, const cs_obs_t b[3], const cs_obs_t *seq, unsigned len, unsigned n,
+                             unsigned code)
+{
+    unsigned i, k, hits = 0;
+    for (i = 0; i < n; i++) {
+        const unsigned m = with(f, b, 0, seq[i % len]);
+        for (k = 0; k < m; k++) {
+            hits += (g_fx.ev[k].reason_mask & BIT(code)) != 0u;
+        }
+    }
+    return hits;
+}
+
+static void test_identity_that_will_not_hold_still(void)
+{
+    cs_obs_t b[3], seq[2];
+    unsigned i, total;
+    g_test = "rotating_identity";
+
+    setup(&g_fx, b); /* two false cell identities in turn */
+    seq[0] = sib(b[0], 1, 1, 100, 555);
+    seq[1] = sib(b[0], 1, 1, 100, 556);
+    CHECK(replay_cell0(&g_fx, b, seq, 2, 100, CS_RSN_IDENTITY_CHANGED) == 1u); /* once per cooldown */
+
+    setup(&g_fx, b); /* a new identity and tracking area on every sighting */
+    total = 0;
+    for (i = 0; i < 100; i++) {
+        const unsigned n = with(&g_fx, b, 0, sib(b[0], 1, 1, (uint16_t)(200u + i), 2000u + i));
+        if (i == 1u) {
+            CHECK(n == 1u && g_fx.ev[0].score >= 4u && g_fx.ev[0].cell_id == 2001u); /* the latest value */
+        }
+        total += n;
+    }
+    CHECK(total == 1u);
+
+    setup(&g_fx, b); /* the false one every other sighting, the real one between */
+    seq[0] = sib(b[0], 1, 1, 100, 555);
+    seq[1] = b[0];
+    CHECK(replay_cell0(&g_fx, b, seq, 2, 100, CS_RSN_IDENTITY_CHANGED) == 1u);
+
+    setup(&g_fx, b); /* another network, every other sighting */
+    seq[0] = sib(b[0], 999, 99, 7777, 500);
+    seq[1] = b[0];
+    CHECK(replay_cell0(&g_fx, b, seq, 2, 100, CS_RSN_PLMN_CHANGED) == 1u);
+
+    setup(&g_fx, b); /* port count alternating with the real one */
+    seq[0] = b[0];
+    seq[0].ports = 4;
+    seq[1] = b[0];
+    CHECK(replay_cell0(&g_fx, b, seq, 2, 100, CS_RSN_PORTS_CHANGED) == 1u);
+
+    setup(&g_fx, b); /* two differing among the last eight sightings is the limit: 7 apart counts ... */
+    CHECK(with(&g_fx, b, 0, sib(b[0], 1, 1, 100, 555)) == 0u);
+    for (i = 0; i < 6; i++) {
+        CHECK(with(&g_fx, b, 0, b[0]) == 0u);
+    }
+    CHECK(with(&g_fx, b, 0, sib(b[0], 1, 1, 100, 555)) == 1u);
+
+    setup(&g_fx, b); /* ... and 8 apart does not (benign: rare odd decodes) */
+    for (i = 0; i < 40; i++) {
+        CHECK(with(&g_fx, b, 0, (i % 8u) == 0u ? sib(b[0], 1, 1, 100, 555) : b[0]) == 0u);
+    }
+}
+
+static void test_added_network(void)
+{
+    cs_obs_t b[3], x, shared[3];
+    cs_rules_config_t c = manual_config();
+    g_test = "added_plmn";
+
+    setup(&g_fx, b); /* suspicious: a learned cell starts to list a second, unknown network */
+    x = b[0];
+    x.nplmn = 2;
+    x.plmn[1] = plmn2(999, 99);
+    CHECK(with(&g_fx, b, 0, x) == 0u);
+    CHECK(with(&g_fx, b, 0, x) == 1u);
+    CHECK(g_fx.ev[0].reason_mask == (BIT(CS_RSN_NEW_PLMN) | BIT(CS_RSN_PLMN_CHANGED)));
+    CHECK(g_fx.ev[0].score == 6u && g_fx.ev[0].flags == CS_EVT_UNUSUAL);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_PLMN_CHANGED)->observed == 9990992);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_PLMN_CHANGED)->expected == 10012);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_NEW_PLMN)->observed == 9990992);
+
+    setup(&g_fx, b); /* suspicious: a new weak cell whose unknown network is listed second */
+    x = sib(lte(MHZ(1940), 99, -5300), 1, 1, 100, 4000);
+    x.nplmn = 2;
+    x.plmn[1] = plmn2(999, 99);
+    CHECK(hear_new(&g_fx, b, x, 2) == 1u);
+    CHECK(g_fx.ev[0].reason_mask == (BIT(CS_RSN_NEW_CELL) | BIT(CS_RSN_NEW_PLMN)));
+    CHECK(g_fx.ev[0].score == 4u);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_NEW_PLMN)->observed == 9990992);
+
+    memcpy(shared, b, sizeof shared); /* benign: the same list in another order, or a shorter one */
+    shared[0].nplmn = 2;
+    shared[0].plmn[1] = plmn2(1, 2);
+    fx_init(&g_fx, &c, CAP);
+    learn(&g_fx, shared, 3, 12);
+    x = shared[0];
+    x.plmn[0] = plmn2(1, 2);
+    x.plmn[1] = plmn2(1, 1);
+    CHECK(with(&g_fx, shared, 0, x) == 0u);
+    CHECK(with(&g_fx, shared, 0, x) == 0u);
+    CHECK(with(&g_fx, shared, 0, b[0]) == 0u);
+    CHECK(with(&g_fx, shared, 0, b[0]) == 0u);
+
+    fx_init(&g_fx, &c, CAP); /* suspicious: the learned first network is gone */
+    learn(&g_fx, shared, 3, 12);
+    x = sib(shared[0], 1, 2, 100, 1001);
+    CHECK(with(&g_fx, shared, 0, x) == 0u);
+    CHECK(with(&g_fx, shared, 0, x) == 1u);
+    CHECK(g_fx.ev[0].reason_mask == BIT(CS_RSN_PLMN_CHANGED));
+}
+
+static void test_logged_reasons_do_not_hide_an_unusual_one(void)
+{
+    cs_obs_t b[3], ports, level, both;
+    unsigned i;
+    g_test = "preburn";
+    setup(&g_fx, b);
+    ports = b[0];
+    ports.ports = 1;
+    level = b[0];
+    level.signal_cdb = -3000;
+    both = level;
+    both.ports = 1;
+    CHECK(with(&g_fx, b, 0, ports) == 0u);
+    CHECK(with(&g_fx, b, 0, ports) == 1u);
+    CHECK(g_fx.ev[0].score == 2u && g_fx.ev[0].flags == 0u);
+    for (i = 0; i < 9; i++) { /* long enough for the port sightings to stop counting */
+        CHECK(with(&g_fx, b, 0, b[0]) == 0u);
+    }
+    CHECK(with(&g_fx, b, 0, level) == 0u);
+    CHECK(with(&g_fx, b, 0, level) == 1u);
+    CHECK(g_fx.ev[0].score == 2u && g_fx.ev[0].flags == 0u);
+    CHECK(with(&g_fx, b, 0, both) == 0u);
+    CHECK(with(&g_fx, b, 0, both) == 1u); /* score 4: not reported as such before */
+    CHECK(g_fx.ev[0].score == 4u && g_fx.ev[0].flags == CS_EVT_UNUSUAL);
+    CHECK(g_fx.ev[0].reason_mask == (BIT(CS_RSN_LEVEL_JUMP) | BIT(CS_RSN_PORTS_CHANGED)));
+    for (i = 0; i < 20; i++) {
+        CHECK(with(&g_fx, b, 0, both) == 0u); /* and then once per cooldown */
+    }
+}
+
+static void test_slow_ramp(void)
+{
+    cs_obs_t b[3], x;
+    cs_rules_cell_info_t info;
+    unsigned i, k, unusual = 0;
+    g_test = "slow_ramp";
+    setup(&g_fx, b);
+    x = b[0];
+    x.ports = 1;
+    for (i = 1; i <= 160; i++) { /* a one-port copy raising its power 0.15 dB a sighting, to +20 dB */
+        unsigned n;
+        x.signal_cdb = (int16_t)(-5000 + (int)(i < 134u ? i : 134u) * 15);
+        n = with(&g_fx, b, 0, x);
+        for (k = 0; k < n; k++) {
+            unusual += (g_fx.ev[k].flags & CS_EVT_UNUSUAL) != 0u;
+        }
+    }
+    CHECK(unusual == 1u);
+    /* the learned level may follow by 3 dB and no further */
+    CHECK(find_cell(&g_fx, MHZ(1940), 10, &info) && info.level_cdb == -4700);
+}
+
+static void test_table_under_pressure(void)
+{
+    cs_rules_config_t c = manual_config();
+    cs_obs_t b[3], x, all[CAP + 1u];
+    cs_rules_cell_info_t info;
+    unsigned i, k, n, hits;
+    g_test = "table_pressure";
+    base_cells(b);
+    x = sib(lte(MHZ(2150), 400, -3000), 999, 99, 7777, 500);
+
+    setup(&g_fx, b); /* decoys heard once each while learning cannot take every slot */
+    CHECK(cs_rules_set_learning(&g_fx.eng, true) == CS_OK);
+    for (i = 0; i < CAP; i++) {
+        next_scan(&g_fx);
+        (void)see(&g_fx, lte(MHZ(1960), (uint16_t)(100u + i), -6000));
+    }
+    CHECK(cs_rules_set_learning(&g_fx.eng, false) == CS_OK);
+    CHECK(status_of(&g_fx).cells == CAP - CAP / 8u);
+    CHECK(status_of(&g_fx).table_full != 0u);
+    hits = 0;
+    for (i = 0; i < 3; i++) {
+        next_scan(&g_fx);
+        CHECK(see(&g_fx, x) == CS_OK);
+        hits += g_fx.nev;
+    }
+    CHECK(hits == 1u);
+
+    memcpy(all, b, 3 * sizeof b[0]); /* confirmed decoys on air after learning */
+    for (i = 3; i < CAP; i++) {
+        all[i] = lte(MHZ(1960), (uint16_t)(100u + i), (int16_t)(-6000 + (int)i));
+    }
+    setup(&g_fx, b);
+    for (i = 0; i < 3; i++) {
+        (void)round_of(&g_fx, all, CAP);
+    }
+    CHECK(status_of(&g_fx).cells == CAP && status_of(&g_fx).table_full == 0u);
+    all[CAP] = x;
+    hits = 0;
+    for (i = 0; i < 6; i++) {
+        next_scan(&g_fx);
+        CHECK(see(&g_fx, x) == CS_OK); /* the stronger newcomer displaces the weakest decoy and stays */
+        for (k = 0; k < CAP; k++) {
+            (void)see(&g_fx, all[k]);
+        }
+        for (n = 0; n < g_fx.nev; n++) {
+            hits += g_fx.ev[n].pci == 400u;
+        }
+        cover(&g_fx);
+    }
+    CHECK(hits == 1u);
+    CHECK(find_cell(&g_fx, MHZ(2150), 400, &info) && info.sightings == 6u);
+    CHECK(!find_cell(&g_fx, MHZ(1960), 103, &info));
+    CHECK(status_of(&g_fx).table_full != 0u);
+
+    fx_init(&g_fx, &c, 4); /* a learned cell unheard for three days gives way */
+    all[3] = lte(MHZ(2150), 40, -5000);
+    memcpy(all, b, 3 * sizeof b[0]);
+    learn(&g_fx, all, 4, 3);
+    g_fx.now += 3u * 86400000u;
+    (void)round_of(&g_fx, b, 3);
+    next_scan(&g_fx);
+    CHECK(see(&g_fx, lte(MHZ(2160), 98, -5100)) == CS_OK);
+    CHECK(!find_cell(&g_fx, MHZ(2150), 40, &info) && find_cell(&g_fx, MHZ(1940), 10, &info));
 }
 
 /* ---- learning, operator actions, table, persistence, arguments ---------------------------------- */
@@ -1729,6 +1954,11 @@ int main(void)
     test_accept_and_forget();
     test_table_full();
     test_events_that_do_not_fit();
+    test_identity_that_will_not_hold_still();
+    test_added_network();
+    test_logged_reasons_do_not_hide_an_unusual_one();
+    test_slow_ramp();
+    test_table_under_pressure();
     test_more_than_eight_reasons();
     test_save_and_load();
     test_arguments();

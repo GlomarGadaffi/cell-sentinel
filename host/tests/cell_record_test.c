@@ -481,7 +481,7 @@ MUT(c_xtal, COV.xtal_ppb = -50001)
 MUT(c_unused_lo, COV.ranges[2].lo_khz = 1u)
 MUT(c_unused_hi, COV.ranges[15].hi_khz = 1u)
 
-MUT(h_flags, HB.flags = 8u)
+MUT(h_flags, HB.flags = 16u)
 MUT(h_cells, HB.rules_cells = 97u)
 MUT(h_xtal, HB.xtal_ppb = 50001)
 MUT(h_after_nul, HB.fw_build[6] = 'x')
@@ -738,7 +738,7 @@ static const wire_case_t wire_bad[] = {
     { G_COV, 31, 255, 1, "nranges 255" }, { G_COV, 32, 0, 4, "lo 0" }, { G_COV, 32, 1940001, 4, "lo over hi" },
     { G_COV, 44, 6000001, 4, "hi high" },
 
-    { G_HB, 1, 8, 1, "flags" }, { G_HB, 2, 1, 1, "reserved 2" }, { G_HB, 3, 1, 1, "reserved 3" },
+    { G_HB, 1, 16, 1, "flags" }, { G_HB, 2, 1, 1, "reserved 2" }, { G_HB, 3, 1, 1, "reserved 3" },
     { G_HB, 4, 50001, 4, "xtal" }, { G_HB, 28, 97, 2, "cells over max" }, { G_HB, 36, 0x1F, 1, "fw control" },
     { G_HB, 36, 0x7F, 1, "fw del" }, { G_HB, 36, 0x80, 1, "fw high" }, { G_HB, 42, 'x', 1, "fw after nul" },
     { G_HB, 51, 'x', 1, "fw last after nul" },

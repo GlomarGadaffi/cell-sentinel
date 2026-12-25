@@ -7,7 +7,9 @@ same bytes.
 Time: a node normally does one plan cycle every 30 s (watch list, then one slice; section 4.1, assumed). To
 keep week-long runs small, one pass every --pass-s seconds does the watch list and a whole discovery round
 instead, so a simulated node looks far less often than a real one. Around each change (10 min before it to
-2 h after it starts) the 30 s cycle is simulated. --pass-s 30 simulates the 30 s cycle throughout.
+2 h after it starts) the 30 s cycle is simulated. Where it takes over from the passes, each node's place in the
+discovery rotation and the time to its next slow sweep are drawn at random. --pass-s 30 simulates the 30 s cycle
+throughout.
 """
 import argparse
 import json
@@ -43,6 +45,8 @@ class NodeRun:
         self.next_slice = 0
         self.slow_queue = []
         self.slow_due_ms = None         # set after the first discovery round
+        self.phase = random.Random(f"{seed}/phase/{node.node_id}")
+        self.thinned = False            # the last pass was a thinned one
 
     def _emit(self, observations, coverages):
         for o in observations:
@@ -99,15 +103,28 @@ class NodeRun:
         self.next_slice = 0
         self.round_done(t_ms + span_ms)
 
+    def resume_cycles(self, t_ms):
+        """A thinned pass ends with a whole round, which would start every cycle-by-cycle stretch at the same
+        place. A real node's rotation is not aligned with a transmitter, so the place in it is drawn here."""
+        self.next_slice = self.phase.randrange(len(self.discovery))
+        if self.slow_due_ms is not None:
+            since = self.phase.randrange(SLOW_PERIOD_MS)        # since the latest sweep began
+            self.slow_queue = self.slow[since // CYCLE_MS:]     # empty once that sweep is over
+            self.slow_due_ms = t_ms + SLOW_PERIOD_MS - since
+
     def run(self, duration_ms, pass_ms, focus):
         t = (self.scanner.rx.node.node_id - 1) * 7000     # nodes did not boot together
         while t + CYCLE_MS <= duration_ms:
             if pass_ms <= CYCLE_MS or any(lo <= t < hi for lo, hi in focus):
+                if self.thinned:
+                    self.thinned = False
+                    self.resume_cycles(t)
                 self.cycle(t)
                 t += CYCLE_MS
                 continue
             span = min([pass_ms, duration_ms - t] + [lo - t for lo, _ in focus if lo > t])
             self.thinned_pass(t, span)
+            self.thinned = True
             t += span
         return self.records
 

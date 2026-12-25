@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Grouping and retention, from docs/ARCHITECTURE.md section 6.5."""
+import sqlite3
 import unittest
 
 from collector.store import Limits, Store
@@ -160,6 +161,71 @@ class Grouping(Base):
         budget = self.store.budget()
         self.assertEqual(budget["incidents"], 1)
         self.assertAlmostEqual(budget["node_weeks"], 2.0, places=2)
+
+
+class Reopening(Base):
+    """A closed incident stays closed for repeats only: what one of its cells has not shown before reopens it."""
+
+    CHANGED = ((5, 4, 555, 100),)
+
+    def dismiss(self):
+        [inc] = self.incidents()
+        self.assertTrue(self.store.set_state(inc["id"], "dismissed"))
+
+    def state(self):
+        [inc] = self.incidents()
+        return inc["state"]
+
+    def test_a_reason_new_to_one_cell_of_a_many_incident(self):
+        self.ev(at=0, pci=10, reasons=self.CHANGED)
+        for i in range(1, 5):
+            self.ev(at=i * MIN, pci=10 + i)
+        self.dismiss()
+        self.ev(at=HOUR, pci=12, reasons=((1, 2, -4000, 0), (3, 2, 7777, 0)))
+        self.assertEqual(self.state(), "dismissed")  # a repeat of what that cell showed
+        self.ev(at=2 * HOUR, pci=12, reasons=self.CHANGED)  # PCI 10 had it, PCI 12 did not
+        self.assertEqual(self.state(), "open")
+
+    def test_another_identity_on_the_same_cell_key(self):
+        self.ev(at=0, node=7, cell_id=100)
+        self.dismiss()
+        self.ev(at=HOUR, node=7, cell_id=100)
+        self.ev(at=HOUR, node=8, cell_id=100)
+        self.assertEqual(self.state(), "dismissed")
+        self.ev(at=2 * HOUR, node=8, cell_id=999)
+        self.assertEqual(self.state(), "open")
+        self.dismiss()
+        self.ev(at=3 * HOUR, node=7, cell_id=100)  # both identities are now known to it
+        self.ev(at=3 * HOUR, node=8, cell_id=999)
+        self.assertEqual(self.state(), "dismissed")
+
+    def test_another_added_network_with_the_same_reasons(self):
+        added = lambda code: ((2, 2, code, 0), (6, 4, code, 10012))
+        self.ev(at=0, net=plmn(1, 1), reasons=added(9990992))
+        self.dismiss()
+        self.ev(at=HOUR, net=plmn(1, 1), reasons=added(9990992))
+        self.assertEqual(self.state(), "dismissed")
+        self.ev(at=2 * HOUR, net=plmn(1, 1), reasons=added(9990982))
+        self.assertEqual(self.state(), "open")
+
+
+class OldDatabase(unittest.TestCase):
+    def test_a_database_without_the_new_columns_is_upgraded(self):
+        path = temp_dir(self) / "old.db"
+        db = sqlite3.connect(path)
+        db.executescript(
+            "CREATE TABLE cells(id INTEGER PRIMARY KEY, node_id INTEGER, rat INTEGER, pci INTEGER, "
+            "freq_khz INTEGER, first_ms INTEGER, last_ms INTEGER, n INTEGER, signal_cdb INTEGER, nprb INTEGER, "
+            "ports INTEGER, mcc INTEGER, mnc INTEGER, mnc_digits INTEGER, tac INTEGER, cell_id INTEGER);"
+            "CREATE TABLE incident_cells(incident_id INTEGER, rat INTEGER, pci INTEGER, freq_khz INTEGER);")
+        db.close()
+        store = Store(path, clock=Clock())
+        self.addCleanup(store.close)
+        for seq, (rtype, body) in enumerate(((1, observation()), (4, event()))):
+            hdr = header(rtype, seq=seq)
+            self.assertTrue(store.ingest(hdr, body, frame(hdr, body)).stored)
+        self.assertEqual(store.cells()[0]["plmns"], "[[1, 1, 2]]")
+        self.assertEqual(len(store.incidents()), 1)
 
 
 class Health(Base):

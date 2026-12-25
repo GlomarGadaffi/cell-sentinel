@@ -149,7 +149,8 @@ typedef struct {
 #define CS_HB_LEARNING 0x01u
 #define CS_HB_XTAL_STORED 0x02u
 #define CS_HB_PSRAM 0x04u
-#define CS_HB_FLAGS_ALL 0x07u
+#define CS_HB_TABLE_FULL 0x08u /* the rule table has had no room for a cell since the start (status.table_full) */
+#define CS_HB_FLAGS_ALL 0x0Fu
 #define CS_HB_FW_LEN 16u
 
 /* 0:1 reset_reason 1:1 flags 2:2 reserved 4:4 xtal_ppb 8:4 free_heap 12:4 min_free_stack

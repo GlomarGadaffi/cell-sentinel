@@ -27,6 +27,8 @@ CSP = "default-src 'none'; style-src 'self'; form-action 'self'"
 MAX_BODY = 4096
 MAX_DISCARD = 65536
 MAX_CONNECTIONS = 16
+TABLE_FULL = 0x08            # CS_HB_TABLE_FULL
+COV_TABLE_FULL = 0x02        # CS_COV_TABLE_FULL
 _INCIDENT_PATH = re.compile(r"/incident/([0-9]{1,12})")
 
 CSS = """:root { color-scheme: light dark; --line: #8a8a8a; }
@@ -156,8 +158,9 @@ class Pages:
         cut = f"<p>Only the first {QUERY_LIMIT} cells are shown.</p>" if len(stored) == QUERY_LIMIT else ""
         for c in stored:
             identity = c["mnc_digits"] != 0
+            listed = json.loads(c["plmns"]) if c["plmns"] else [[c["mcc"], c["mnc"], c["mnc_digits"]]]
             rows.append((self.node(c["node_id"]), _cell(c),
-                         esc(reasons.plmn_text(c["mcc"], c["mnc"], c["mnc_digits"]) if identity else "not read"),
+                         esc(", ".join(reasons.plmn_text(*p) for p in listed) if identity else "not read"),
                          esc(c["tac"] if identity else "not read"), esc(c["cell_id"] if identity else "not read"),
                          esc(c["nprb"] or "not read"), esc(c["ports"] or "not read"),
                          esc(reasons.level(c["signal_cdb"])), when(c["first_ms"]), when(c["last_ms"])))
@@ -201,7 +204,16 @@ class Pages:
         if counts.get(("boot_went_back", node_id), 0):
             rows.append(("Warning", "Records with an older boot number were refused. Either old traffic was "
                          "replayed or the node's storage was erased; if erased, run the collector with "
-                         f"--reset-node {int(node_id)}."))
+                         f"--reset-node {int(node_id)} and give the node a new key."))
+        if hb and hb["flags"] & TABLE_FULL:
+            rows.append(("Warning", "The node&#x27;s rule table has been full since it started: a cell was refused "
+                         "or a tracked one was removed to make room. Cells can go unreported. Run "
+                         "<code>status</code> on its console."))
+        if state and state["partial_ms"] is not None:
+            why = ("the scanner&#x27;s cell table filled" if state["partial_flags"] & COV_TABLE_FULL
+                   else "the scan was stopped early")
+            rows.append(("Last scan that did not look everywhere", f"{when(state['partial_ms'])}: {why}. "
+                         "Cells above the stop were not searched."))
         if hb:
             rows += [("Mode", "learning" if hb["flags"] & 0x01 else "watching"),
                      ("Records dropped from the node's ring", esc(hb["ring_dropped"])),

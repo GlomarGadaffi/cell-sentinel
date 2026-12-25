@@ -191,6 +191,28 @@ class Figures(unittest.TestCase):
         self.assertEqual([i["class"] for i in got], ["rogue", "false", "false", "false"])
         self.assertEqual([i["first_cell_heard_while_learning"] for i in got], [False, False, True, False])
 
+    def test_the_control_that_can_fail_counts_any_unusual_event_of_an_audible_node_in_the_window(self):
+        rogue = {"id": "r", "rogue": True, "kind": "odd_tac", "rat": "lte", "freq_khz": 1940000, "pci": 7,
+                 "on_ms": 1000, "off_ms": 9000, "audible_nodes": []}
+
+        def result(scenario, seed, changes, unusual):
+            return {"scenario": scenario, "seed": seed, "node_weeks": 1.0, "observations": 1, "events": 0,
+                    "changes": [dict(c, audible_nodes=[1], detected=True, delay_ms=1, reasons=[1])
+                                for c in changes],
+                    "truth_changes": changes, "duration_ms": 10 ** 9, "incidents": [],
+                    "counts": {"false": 0, "benign": 0, "rogue": 0},
+                    "sim_score_counts": {"false": 0, "benign": 0, "rogue": 0}, "unusual": unusual}
+
+        def event(node, ms):        # on a cell that is not the rogue's
+            return {"node": node, "ms": ms, "rat": "lte", "freq_khz": 2120000, "pci": 99, "reasons": [1]}
+
+        table = e2e.aggregate([
+            result("stable", 1, [], [event(1, 5000)]),
+            result("stable", 2, [], [event(2, 5000), event(1, 500)]),   # not audible; before the window
+            result("odd_tac", 1, [rogue], []), result("odd_tac", 2, [rogue], [])])["scenarios"]["odd_tac"]
+        self.assertEqual((table["control_compared"], table["control_matches"]), (2, 0))
+        self.assertEqual(table["control_any_cell_matches"], 1)
+
     def test_seed_lists(self):
         self.assertEqual(e2e.parse_seeds("1-3,7"), [1, 2, 3, 7])
         self.assertRaises(ValueError, e2e.parse_seeds, "")

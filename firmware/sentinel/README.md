@@ -54,7 +54,12 @@ Without a node id and a key the node prints only the unauthenticated `CSJ` lines
   `learn off`. **Whatever is on air while it learns becomes normal**: read the `status` list afterwards.
 - The baseline is saved when learning ends, after each `learn` command, and every 6 hours (also while
   learning, so that a power cut does not lose it).
-- If a stored baseline cannot be read, the node watches with an empty one and says so.
+- If a stored baseline cannot be read, the node watches with an empty one, says so, and does not save over the
+  stored copy (it may be read again after a reset) until a `learn` command says the table in memory is wanted.
+- The rule table holds 128 cells and learning fills at most 112. With no slot left a new cell displaces one that
+  is gone or weaker, or is refused; the node then warns on the console and in its heartbeat.
+- The LTE scanner stops at 32 cells in one call. The node resumes above the stop, at most 4 calls a range; an NR
+  band has no such resume, so more than 32 cells in one band hide the rest of it.
 - The crystal correction is derived once, while learning, from at least 3 cells with a precise
   measurement. A site with fewer needs `xtal set`; until then every search is the slow, wide one.
 - Commands are collected during a scan and run after the current step. An NR step can take minutes, and

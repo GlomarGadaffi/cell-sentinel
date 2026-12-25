@@ -48,7 +48,7 @@ _PORTS = (1, 2, 4)
 _FW_LEN = 16
 
 _HAS_MIB, _HAS_SIB1, _PRECISE, _BARRED, _WEAK, _SIB1_NO_MEM = 1, 2, 4, 8, 16, 32
-_OBS_FLAGS, _COV_FLAGS, _HB_FLAGS, _EVT_FLAGS = 0x3F, 0x07, 0x07, 0x01
+_OBS_FLAGS, _COV_FLAGS, _HB_FLAGS, _EVT_FLAGS = 0x3F, 0x07, 0x0F, 0x01
 
 _LINE = re.compile(r"CSF ((?:[0-9a-f]{2}){1,%d})(?:\r?\n)?" % FRAME_MAX)
 

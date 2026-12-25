@@ -9,11 +9,11 @@
 
 #define ENGINE_MAGIC 0x52554C45u  /* "RULE" */
 #define SAVE_MAGIC 0x4C525343u    /* "CSRL" */
-#define SAVE_VERSION 1u
+#define SAVE_VERSION 2u
 #define SAVE_HEADER_LEN 16u       /* magic 4, version 2, cells 2, length 4, crc 4 */
 #define SAVE_CRC_AT 12u
 #define SAVE_STATE_LEN 237u       /* 27 bytes of engine state and RETIRED_N records of 21 */
-#define SAVE_CELL_LEN 151u
+#define SAVE_CELL_LEN 153u
 #define SAVE_FIXED_LEN (SAVE_HEADER_LEN + SAVE_STATE_LEN)
 
 #define RETIRED_N 10u             /* removed cells whose cooldown is still remembered */
@@ -27,6 +27,10 @@
 #define PRESENCE_MIN_SCANS 10u
 #define PRESENCE_CAP 1000u        /* both presence counters are halved here, so old history fades */
 #define BISECT_STEPS 32u          /* enough for any int32_t value */
+#define CHANGE_WINDOW 8u          /* sightings over which differing broadcast values are counted */
+#define LEVEL_DRIFT_MAX 300       /* cdB the learned level may move away from what was learned or accepted */
+#define RESERVE_DIV 8u            /* learning leaves capacity / 8 slots for cells heard later */
+#define STALE_MS (3u * 24u * 3600u * 1000u) /* a learned cell unheard this long may make room */
 
 #define F_LEARNED 0x0001u
 #define F_SEEN 0x0002u            /* seen_ms and scan_id are from this boot */
@@ -42,8 +46,11 @@
 #define F_XTAL 0x0800u            /* xtal_ppb is from the latest sighting */
 #define F_BASE_REL 0x1000u
 #define F_OBS_REL 0x2000u
+#define F_UNUSUAL 0x4000u         /* an event at the report score was sent and the cooldown runs */
 
-/* Lengths of the runs of consecutive sightings that differ from the baseline. */
+/* Sightings that differ from the baseline. For the broadcast values (ID, WIDTH, PORTS, BARRED, NR): one bit
+ * for each of the last CHANGE_WINDOW sightings that carried the value, newest in bit 0, set if it differed. For
+ * the measurements (LEVEL, FREQ): the length of the run of consecutive ones. */
 enum { RUN_ID, RUN_WIDTH, RUN_PORTS, RUN_BARRED, RUN_NR, RUN_LEVEL, RUN_FREQ, RUN_COUNT };
 
 typedef struct {
@@ -69,6 +76,7 @@ typedef struct {
     int32_t obs_rel;
     int32_t xtal_ppb;
     int16_t base_level;
+    int16_t anchor_level;       /* as learned or accepted: base_level stays within LEVEL_DRIFT_MAX of it */
     int16_t last_level;
     int16_t last_off_khz;       /* latest frequency minus freq_khz */
     uint16_t pci;
@@ -425,11 +433,6 @@ static void ident_from(const cs_obs_t *o, ident_t *id)
     id->cell_id = o->cell_id;
 }
 
-static bool ident_same(const ident_t *a, const ident_t *b)
-{
-    return a->plmn[0] == b->plmn[0] && a->tac == b->tac && a->cell_id == b->cell_id;
-}
-
 static bool has_plmn(const ident_t *id, uint32_t code)
 {
     unsigned i;
@@ -441,39 +444,78 @@ static bool has_plmn(const ident_t *id, uint32_t code)
     return false;
 }
 
+static bool shares_plmn(const ident_t *a, const ident_t *b)
+{
+    unsigned i;
+    for (i = 0; i < b->nplmn && i < CS_PLMN_MAX; i++) {
+        if (has_plmn(a, b->plmn[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The first PLMN listed in `seen` that `base` does not list; 0: none. */
+static uint32_t added_plmn(const ident_t *base, const ident_t *seen)
+{
+    unsigned i;
+    for (i = 0; i < seen->nplmn && i < CS_PLMN_MAX; i++) {
+        if (!has_plmn(base, seen->plmn[i])) {
+            return seen->plmn[i];
+        }
+    }
+    return 0;
+}
+
+/* Is `seen` the baseline's identity? The PLMN list is a set: order and a dropped further entry do not count,
+ * an added entry or the loss of the baseline's first one does. */
+static bool ident_matches(const ident_t *base, const ident_t *seen)
+{
+    return base->tac == seen->tac && base->cell_id == seen->cell_id && added_plmn(base, seen) == 0u &&
+           has_plmn(seen, base->plmn[0]);
+}
+
 static bool learned_with_identity(const cell_t *c)
 {
     return (c->flags & (F_LEARNED | F_BASE_ID)) == (F_LEARNED | F_BASE_ID);
 }
 
 typedef struct {
-    bool plmn;    /* some learned cell lists the PLMN */
-    bool tac;     /* and one of those has this TAC */
-    bool channel; /* and one of those is within the merge width of this frequency */
+    uint32_t unknown; /* the first PLMN of the list that no learned cell lists; 0: none */
+    bool plmn;        /* some learned cell lists one of the PLMNs */
+    bool tac;         /* and one of those has this TAC */
+    bool channel;     /* and one of those is within the merge width of this frequency */
 } known_t;
 
-static known_t look_up(const engine_t *e, uint32_t code, uint16_t tac, uint32_t freq_khz)
+static known_t look_up(const engine_t *e, const ident_t *id, uint32_t freq_khz)
 {
-    known_t k = {false, false, false};
-    unsigned i;
-    for (i = 0; i < e->count; i++) {
-        const cell_t *c = cell_of(e, i);
-        if (learned_with_identity(c) && has_plmn(&c->base, code)) {
-            k.plmn = true;
-            k.tac = k.tac || c->base.tac == tac;
-            k.channel = k.channel || freq_distance(c->freq_khz, freq_khz) <= CS_RULES_FREQ_TOL_KHZ;
+    known_t k = {0, false, false, false};
+    unsigned i, n;
+    for (n = 0; n < id->nplmn && n < CS_PLMN_MAX; n++) {
+        bool listed = false;
+        for (i = 0; i < e->count; i++) {
+            const cell_t *c = cell_of(e, i);
+            if (learned_with_identity(c) && has_plmn(&c->base, id->plmn[n])) {
+                listed = true;
+                k.plmn = true;
+                k.tac = k.tac || c->base.tac == id->tac;
+                k.channel = k.channel || freq_distance(c->freq_khz, freq_khz) <= CS_RULES_FREQ_TOL_KHZ;
+            }
+        }
+        if (!listed && k.unknown == 0u) {
+            k.unknown = id->plmn[n];
         }
     }
     return k;
 }
 
-/* Another learned cell with the same (PLMN, cell identity). */
+/* Another learned cell with the same cell identity under one of these PLMNs. */
 static const cell_t *reused_by(const engine_t *e, const cell_t *self, const ident_t *id)
 {
     unsigned i;
     for (i = 0; i < e->count; i++) {
         const cell_t *c = cell_of(e, i);
-        if (c != self && learned_with_identity(c) && c->base.plmn[0] == id->plmn[0] && c->base.cell_id == id->cell_id) {
+        if (c != self && learned_with_identity(c) && c->base.cell_id == id->cell_id && shares_plmn(&c->base, id)) {
             return c;
         }
     }
@@ -484,9 +526,9 @@ static const cell_t *reused_by(const engine_t *e, const cell_t *self, const iden
 static void novelty_reasons(const engine_t *e, const cell_t *c, uint32_t freq_khz, bool check_reuse,
                             reasons_t *rs)
 {
-    const known_t k = look_up(e, c->obs.plmn[0], c->obs.tac, freq_khz);
-    if (!k.plmn) {
-        add_reason(rs, CS_RSN_NEW_PLMN, 2, (int32_t)c->obs.plmn[0], 0);
+    const known_t k = look_up(e, &c->obs, freq_khz);
+    if (k.unknown != 0u) {
+        add_reason(rs, CS_RSN_NEW_PLMN, 2, (int32_t)k.unknown, 0);
     }
     if (!k.tac) {
         add_reason(rs, CS_RSN_NEW_TAC, 2, c->obs.tac, 0);
@@ -575,7 +617,10 @@ static void drift_level(const engine_t *e, cell_t *c, int16_t level)
     }
     step = step > LEVEL_STEP_MAX ? LEVEL_STEP_MAX : step;
     step = step < -LEVEL_STEP_MAX ? -LEVEL_STEP_MAX : step;
-    c->base_level = (int16_t)(c->base_level + step);
+    step += (int32_t)c->base_level - c->anchor_level; /* now the distance from the anchor */
+    step = step > LEVEL_DRIFT_MAX ? LEVEL_DRIFT_MAX : step;
+    step = step < -LEVEL_DRIFT_MAX ? -LEVEL_DRIFT_MAX : step;
+    c->base_level = (int16_t)(c->anchor_level + step);
 }
 
 static void learn_rel(cell_t *c, int32_t rel)
@@ -649,24 +694,54 @@ static void retire(engine_t *e, const cell_t *c, uint16_t score)
     t->score = score;
 }
 
-/* A free slot, or the slot of the longest unheard unconfirmed cell. NULL: full. */
-static cell_t *take_slot(engine_t *e)
+/* The one of the two that was heard longer ago; `best` may be NULL. */
+static cell_t *older(cell_t *best, cell_t *c)
 {
-    cell_t *oldest = NULL;
+    return best == NULL || c->seen_ms < best->seen_ms ? c : best;
+}
+
+/* A slot for the newly heard cell `o`. Learning leaves capacity / RESERVE_DIV slots free. With no free slot, in
+ * this order: a pending cell that is gone (missed by a scan, or unheard for the window); a learned cell unheard
+ * for STALE_MS; the weakest pending cell, if the newcomer is stronger (or as strong, against an unconfirmed
+ * one). NULL: the newcomer is refused. table_full counts the refusals and every learned or confirmed cell that
+ * had to go. */
+static cell_t *take_slot(engine_t *e, const cs_obs_t *o)
+{
+    const unsigned limit = e->learning ? (unsigned)e->capacity - e->capacity / RESERVE_DIV : e->capacity;
+    cell_t *gone = NULL;
+    cell_t *stale = NULL;
+    cell_t *weakest = NULL;
+    cell_t *victim;
     unsigned i;
-    if (e->count < e->capacity) {
+    if (e->count < limit) {
         return cell_of(e, e->count++);
     }
     for (i = 0; i < e->count; i++) {
         cell_t *c = cell_of(e, i);
-        if ((c->flags & F_LEARNED) == 0u && !confirmed(e, c) && (oldest == NULL || c->seen_ms < oldest->seen_ms)) {
-            oldest = c;
+        if ((c->flags & F_LEARNED) != 0u) {
+            if (e->clock_ms - c->seen_ms >= STALE_MS) {
+                stale = older(stale, c);
+            }
+        } else if (c->misses != 0u || e->clock_ms - c->seen_ms >= e->cfg.window_ms) {
+            gone = older(gone, c);
+        } else if (weakest == NULL || c->last_level < weakest->last_level ||
+                   (c->last_level == weakest->last_level && c->seen_ms < weakest->seen_ms)) {
+            weakest = c;
         }
     }
-    if (oldest != NULL) {
-        retire(e, oldest, oldest->score);
+    victim = gone != NULL ? gone : stale;
+    if (victim == NULL && weakest != NULL &&
+        (o->signal_cdb > weakest->last_level ||
+         (o->signal_cdb == weakest->last_level && !confirmed(e, weakest)))) {
+        victim = weakest;
     }
-    return oldest;
+    if (victim != NULL) {
+        if ((victim->flags & F_LEARNED) != 0u || confirmed(e, victim)) {
+            count_up32(&e->table_full);
+        }
+        retire(e, victim, victim->score);
+    }
+    return victim;
 }
 
 static void start_cell(engine_t *e, cell_t *c, const cs_obs_t *o)
@@ -680,6 +755,9 @@ static void start_cell(engine_t *e, cell_t *c, const cs_obs_t *o)
         c->reported = t->reported;
         c->event_ms = t->event_ms;
         c->score = t->score;
+        if (t->score >= e->cfg.report_score) {
+            c->flags |= F_UNUSUAL;
+        }
         t->rat = 0;
     }
 }
@@ -695,17 +773,37 @@ static void remove_cell(engine_t *e, unsigned index)
 
 /* ---- events ---------------------------------------------------------------------------------------- */
 
-/* An event repeats for a cell only with a new reason or after the cooldown. ENV_CHANGED alone never
- * makes a cell's event. */
-static bool event_due(const engine_t *e, cell_t *c, uint32_t mask)
+static uint32_t score_of(const reasons_t *rs)
 {
-    const uint32_t bits = mask & ~bit_of(CS_RSN_ENV_CHANGED);
+    uint32_t score = 0;
+    unsigned code;
+    for (code = 1; code <= CS_RSN_COUNT; code++) {
+        if ((rs->mask & bit_of(code)) != 0u) {
+            score += rs->points[code - 1u];
+        }
+    }
+    return score > UINT16_MAX ? UINT16_MAX : score;
+}
+
+/* An event repeats for a cell only with a new reason or after the cooldown; and one at the report score is also
+ * due when none was sent for the cell in this cooldown, so that reasons logged one at a time cannot hide their
+ * sum. ENV_CHANGED alone never makes a cell's event. */
+static bool event_due(const engine_t *e, cell_t *c, const reasons_t *rs)
+{
+    const uint32_t bits = rs->mask & ~bit_of(CS_RSN_ENV_CHANGED);
     const bool expired = c->reported == 0u || e->clock_ms - c->event_ms >= e->cfg.cooldown_ms;
-    if (bits == 0u || (!expired && (bits & ~c->reported) == 0u)) {
+    const bool unusual = score_of(rs) >= e->cfg.report_score;
+    if (expired) {
+        c->flags = (uint16_t)(c->flags & ~F_UNUSUAL);
+    }
+    if (bits == 0u || (!expired && (bits & ~c->reported) == 0u && !(unusual && (c->flags & F_UNUSUAL) == 0u))) {
         return false;
     }
     c->reported = expired ? bits : c->reported | bits;
     c->event_ms = e->clock_ms;
+    if (unusual) {
+        c->flags |= F_UNUSUAL;
+    }
     return true;
 }
 
@@ -713,7 +811,6 @@ static void fill_event(engine_t *e, cell_t *c, uint32_t scan_id, uint32_t freq_k
                        cs_event_t *ev)
 {
     const ident_t *id = NULL;
-    uint32_t score = 0;
     unsigned code;
     memset(ev, 0, sizeof *ev);
     ev->scan_id = scan_id;
@@ -726,7 +823,6 @@ static void fill_event(engine_t *e, cell_t *c, uint32_t scan_id, uint32_t freq_k
         if ((rs->mask & bit_of(code)) == 0u) {
             continue;
         }
-        score += rs->points[code - 1u];
         if (ev->nreasons < CS_EVENT_REASONS_MAX) {
             cs_reason_t *q = &ev->reasons[ev->nreasons++];
             q->code = (uint8_t)code;
@@ -735,7 +831,7 @@ static void fill_event(engine_t *e, cell_t *c, uint32_t scan_id, uint32_t freq_k
             q->expected = rs->expected[code - 1u];
         }
     }
-    ev->score = (uint16_t)(score > UINT16_MAX ? UINT16_MAX : score);
+    ev->score = (uint16_t)score_of(rs);
     if (ev->score >= e->cfg.report_score) {
         ev->flags = CS_EVT_UNUSUAL;
     }
@@ -793,7 +889,7 @@ static void new_cell_reasons(const engine_t *e, const cell_t *c, uint32_t freq_k
     }
     add_reason(rs, CS_RSN_NEW_CELL, 2, c->last_level, 0);
     if ((c->flags & F_OBS_ID) != 0u) {
-        const known_t k = look_up(e, c->obs.plmn[0], c->obs.tac, freq_khz);
+        const known_t k = look_up(e, &c->obs, freq_khz);
         novelty_reasons(e, c, freq_khz, true, rs);
         if (k.plmn && !k.channel) {
             add_reason(rs, CS_RSN_NEW_CHANNEL, 1, (int32_t)freq_khz, 0);
@@ -808,12 +904,33 @@ static void new_cell_reasons(const engine_t *e, const cell_t *c, uint32_t freq_k
     }
 }
 
-/* One more sighting of a learned cell carrying a value: does the run of differing sightings grow? */
-static void track(uint8_t *run, bool differs, bool same_as_last, bool new_scan)
+/* One more sighting of a learned cell carrying a broadcast value. A matching one ages the differing ones out
+ * instead of wiping them, so a transmitter heard every other time, or one that changes its values, still counts. */
+static void track_value(uint8_t *window, bool differs, bool new_scan)
 {
-    if (!differs) {
+    if (new_scan) {
+        *window = (uint8_t)(*window << 1);
+    }
+    if (differs) {
+        *window |= 1u;
+    }
+}
+
+static unsigned differing(uint8_t window)
+{
+    unsigned i, n = 0;
+    for (i = 0; i < CHANGE_WINDOW; i++) {
+        n += ((unsigned)window >> i) & 1u;
+    }
+    return n;
+}
+
+/* One more measurement of a learned cell: does the run of consecutive ones over the threshold grow? */
+static void track_run(uint8_t *run, bool over, bool new_scan)
+{
+    if (!over) {
         *run = 0;
-    } else if (*run == 0u || !same_as_last) {
+    } else if (*run == 0u) {
         *run = 1;
     } else if (new_scan && *run < UINT8_MAX) {
         (*run)++;
@@ -823,27 +940,25 @@ static void track(uint8_t *run, bool differs, bool same_as_last, bool new_scan)
 static void track_identity(const engine_t *e, cell_t *c, const cs_obs_t *o, bool new_scan)
 {
     ident_t id;
-    bool same_as_last, differs;
+    bool differs;
     ident_from(o, &id);
-    same_as_last = (c->flags & F_OBS_ID) != 0u && ident_same(&c->obs, &id);
     if ((c->flags & F_BASE_ID) != 0u) {
-        differs = !ident_same(&c->base, &id);
+        differs = !ident_matches(&c->base, &id);
     } else {
         /* First SIB1 of a learned cell: only a PLMN or TAC no learned cell has is worth reporting. */
-        const known_t k = look_up(e, id.plmn[0], id.tac, o->freq_khz);
-        differs = !k.plmn || !k.tac;
+        const known_t k = look_up(e, &id, o->freq_khz);
+        differs = k.unknown != 0u || !k.tac;
         if (!differs) {
             c->base = id;
             c->flags |= F_BASE_ID;
         }
     }
-    track(&c->run[RUN_ID], differs, same_as_last, new_scan);
+    track_value(&c->run[RUN_ID], differs, new_scan);
 }
 
 /* Compare an observation with the baseline of a learned cell. Called before the observation is stored. */
 static void track_changes(const engine_t *e, cell_t *c, const cs_obs_t *o, bool new_scan)
 {
-    const bool seen_mib = (c->flags & F_OBS_MIB) != 0u;
     if ((o->flags & CS_OBS_HAS_SIB1) != 0u) {
         track_identity(e, c, o, new_scan);
     }
@@ -855,10 +970,10 @@ static void track_changes(const engine_t *e, cell_t *c, const cs_obs_t *o, bool 
             c->flags |= F_BASE_MIB;
         }
         if (o->rat == CS_RAT_LTE) {
-            track(&c->run[RUN_WIDTH], o->nprb != c->base_nprb, seen_mib && o->nprb == c->obs_nprb, new_scan);
-            track(&c->run[RUN_PORTS], o->ports != c->base_ports, seen_mib && o->ports == c->obs_ports, new_scan);
+            track_value(&c->run[RUN_WIDTH], o->nprb != c->base_nprb, new_scan);
+            track_value(&c->run[RUN_PORTS], o->ports != c->base_ports, new_scan);
         } else {
-            track(&c->run[RUN_NR], nr_code(o) != c->base_nr, seen_mib && nr_code(o) == c->obs_nr, new_scan);
+            track_value(&c->run[RUN_NR], nr_code(o) != c->base_nr, new_scan);
         }
     }
     if (barred_known(o)) {
@@ -867,8 +982,7 @@ static void track_changes(const engine_t *e, cell_t *c, const cs_obs_t *o, bool 
             c->flags |= F_BASE_BARRED_KNOWN;
             c->flags = (uint16_t)(barred ? c->flags | F_BASE_BARRED : c->flags & ~F_BASE_BARRED);
         }
-        /* barred has two values, so a run of differing sightings always carries the same one */
-        track(&c->run[RUN_BARRED], barred != ((c->flags & F_BASE_BARRED) != 0u), true, new_scan);
+        track_value(&c->run[RUN_BARRED], barred != ((c->flags & F_BASE_BARRED) != 0u), new_scan);
     }
 }
 
@@ -876,40 +990,47 @@ static void identity_reasons(const engine_t *e, const cell_t *c, uint32_t freq_k
 {
     bool other_cell = true;
     if ((c->flags & F_BASE_ID) != 0u) {
-        other_cell = c->obs.cell_id != c->base.cell_id || c->obs.plmn[0] != c->base.plmn[0];
+        const uint32_t added = added_plmn(&c->base, &c->obs);
+        const bool gone = !has_plmn(&c->obs, c->base.plmn[0]);
+        other_cell = c->obs.cell_id != c->base.cell_id || added != 0u || gone;
         if (c->obs.cell_id != c->base.cell_id) {
             add_reason(rs, CS_RSN_IDENTITY_CHANGED, 4, (int32_t)c->obs.cell_id, (int32_t)c->base.cell_id);
         }
-        if (c->obs.plmn[0] != c->base.plmn[0]) {
-            add_reason(rs, CS_RSN_PLMN_CHANGED, 4, (int32_t)c->obs.plmn[0], (int32_t)c->base.plmn[0]);
-        } else if (c->obs.tac != c->base.tac) {
+        if (added != 0u || gone) {
+            add_reason(rs, CS_RSN_PLMN_CHANGED, 4, (int32_t)(added != 0u ? added : c->obs.plmn[0]),
+                       (int32_t)c->base.plmn[0]);
+        }
+        if (!gone && c->obs.tac != c->base.tac) {
             add_reason(rs, CS_RSN_TAC_CHANGED, 4, c->obs.tac, c->base.tac);
         }
     }
     novelty_reasons(e, c, freq_khz, other_cell, rs);
 }
 
-/* Reasons for a learned cell: every change that has been confirmed. */
+/* Reasons for a learned cell: every change that has been confirmed. A broadcast value is reported while the
+ * latest one stored differs, so the event carries the latest differing value. */
 static void change_reasons(const engine_t *e, const cell_t *c, uint32_t freq_khz, reasons_t *rs)
 {
     const uint8_t need = e->cfg.change_confirm;
-    if (c->run[RUN_ID] >= need) {
+    const bool barred = (c->flags & F_OBS_BARRED) != 0u;
+    const bool base_barred = (c->flags & F_BASE_BARRED) != 0u;
+    if (differing(c->run[RUN_ID]) >= need &&
+        !((c->flags & F_BASE_ID) != 0u && ident_matches(&c->base, &c->obs))) {
         identity_reasons(e, c, freq_khz, rs);
     }
     if (c->run[RUN_LEVEL] >= need) {
         add_reason(rs, CS_RSN_LEVEL_JUMP, 2, c->last_level, c->base_level);
     }
-    if (c->run[RUN_WIDTH] >= need) {
+    if (differing(c->run[RUN_WIDTH]) >= need && c->obs_nprb != c->base_nprb) {
         add_reason(rs, CS_RSN_WIDTH_CHANGED, 2, c->obs_nprb, c->base_nprb);
     }
-    if (c->run[RUN_PORTS] >= need) {
+    if (differing(c->run[RUN_PORTS]) >= need && c->obs_ports != c->base_ports) {
         add_reason(rs, CS_RSN_PORTS_CHANGED, 2, c->obs_ports, c->base_ports);
     }
-    if (c->run[RUN_BARRED] >= need) {
-        add_reason(rs, CS_RSN_BARRED_CHANGED, 1, (c->flags & F_OBS_BARRED) != 0u ? 1 : 0,
-                   (c->flags & F_BASE_BARRED) != 0u ? 1 : 0);
+    if (differing(c->run[RUN_BARRED]) >= need && barred != base_barred) {
+        add_reason(rs, CS_RSN_BARRED_CHANGED, 1, barred ? 1 : 0, base_barred ? 1 : 0);
     }
-    if (c->run[RUN_NR] >= need) {
+    if (differing(c->run[RUN_NR]) >= need && c->obs_nr != c->base_nr) {
         add_reason(rs, CS_RSN_NR_MIB_CHANGED, 1, (int32_t)c->obs_nr, (int32_t)c->base_nr);
     }
     if (c->run[RUN_FREQ] >= need) {
@@ -948,6 +1069,7 @@ static bool config_valid(const cs_rules_config_t *cfg)
 {
     unsigned i;
     if (cfg->new_confirm == 0u || cfg->new_confirm_no_mib == 0u || cfg->change_confirm == 0u ||
+        cfg->change_confirm > CHANGE_WINDOW ||
         cfg->absent_misses == 0u || cfg->short_lived_misses == 0u || cfg->absent_presence_pct > 100u ||
         cfg->nplan > CS_RULES_PLAN_MAX) {
         return false;
@@ -1047,9 +1169,11 @@ static void take_observation(engine_t *e, cell_t *c, const cs_obs_t *o)
     c->last_level = o->signal_cdb;
     if (c->level_n == 0u) {
         c->base_level = o->signal_cdb;
+        c->anchor_level = o->signal_cdb;
         c->level_n = 1;
     } else if (e->learning) {
         learn_level(c, o->signal_cdb);
+        c->anchor_level = c->base_level;
     }
 
     if (learned && !e->learning) {
@@ -1079,12 +1203,12 @@ static void take_observation(engine_t *e, cell_t *c, const cs_obs_t *o)
         int32_t shift;
         bool env = false;
         shift = common_shift(e, c->rx_gain, &env);
-        track(&c->run[RUN_LEVEL], (int32_t)c->last_level - c->base_level - shift >= e->cfg.level_jump_cdb, true,
-              new_scan);
+        track_run(&c->run[RUN_LEVEL], (int32_t)c->last_level - c->base_level - shift >= e->cfg.level_jump_cdb,
+                  new_scan);
         drift_level(e, c, o->signal_cdb);
         if (have_rel && (c->flags & F_BASE_REL) != 0u) {
             const int32_t moved = magnitude(rel - c->base_rel);
-            track(&c->run[RUN_FREQ], e->cfg.freq_check && moved > e->cfg.freq_threshold_ppb, true, new_scan);
+            track_run(&c->run[RUN_FREQ], e->cfg.freq_check && moved > e->cfg.freq_threshold_ppb, new_scan);
             if ((int64_t)moved * 2 < e->cfg.freq_threshold_ppb) {
                 c->base_rel += (rel - c->base_rel) / LEVEL_STEP_DIV;
             }
@@ -1123,7 +1247,7 @@ cs_status_t cs_rules_observe(cs_rules_t *r, const cs_obs_t *obs, uint64_t now_ms
 
     c = find_cell(e, obs->rat, obs->freq_khz, obs->pci);
     if (c == NULL) {
-        c = take_slot(e);
+        c = take_slot(e, obs);
         if (c == NULL) {
             count_up32(&e->table_full);
             return CS_ERR_SPACE;
@@ -1145,7 +1269,7 @@ cs_status_t cs_rules_observe(cs_rules_t *r, const cs_obs_t *obs, uint64_t now_ms
     if (env) {
         add_reason(&rs, CS_RSN_ENV_CHANGED, 0, shift, 0);
     }
-    if (event_due(e, c, rs.mask)) {
+    if (event_due(e, c, &rs)) {
         fill_event(e, c, obs->scan_id, obs->freq_khz, &rs, ev);
         *have_event = true;
     } else if (env && (c->flags & F_LEARNED) != 0u &&
@@ -1208,7 +1332,7 @@ static void check_absent(engine_t *e, cell_t *c, uint32_t scan_id, out_t *out)
     }
     memset(&rs, 0, sizeof rs);
     add_reason(&rs, CS_RSN_ABSENT, 1, c->misses, (int32_t)((uint32_t)c->heard * 100u / c->covered));
-    if (event_due(e, c, rs.mask)) {
+    if (event_due(e, c, &rs)) {
         emit_from_coverage(e, c, scan_id, &rs, out);
     }
 }
@@ -1222,7 +1346,7 @@ static void end_short_lived(engine_t *e, cell_t *c, uint32_t scan_id, out_t *out
         memset(&rs, 0, sizeof rs);
         add_reason(&rs, CS_RSN_SHORT_LIVED, (unsigned)previous + 1u,
                    (int32_t)(c->sightings > INT32_MAX ? INT32_MAX : c->sightings), 0);
-        if (event_due(e, c, rs.mask)) {
+        if (event_due(e, c, &rs)) {
             emit_from_coverage(e, c, scan_id, &rs, out);
         }
     }
@@ -1319,6 +1443,7 @@ cs_status_t cs_rules_accept(cs_rules_t *r, uint8_t rat, uint32_t freq_khz, uint1
     }
     adopt_details(c);
     c->base_level = c->last_level;
+    c->anchor_level = c->last_level;
     c->level_n = 1;
     if ((c->flags & F_OBS_REL) != 0u) {
         c->base_rel = c->obs_rel;
@@ -1516,6 +1641,7 @@ static void io_cell(cursor_t *k, cell_t *c)
     io_i32(k, &c->obs_rel);
     io_i32(k, &c->xtal_ppb);
     io_i16(k, &c->base_level);
+    io_i16(k, &c->anchor_level);
     io_i16(k, &c->last_level);
     io_i16(k, &c->last_off_khz);
     io_u16(k, &c->pci);

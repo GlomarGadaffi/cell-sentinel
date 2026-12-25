@@ -10,10 +10,12 @@ import unittest
 from contextlib import redirect_stdout
 
 from sim import run
+from sim.city import City
 from sim.tests.helpers import check_stream
 
 BENIGN = ("stable", "new_small_cell", "replanning", "outage", "event_cell", "node_moved")
-ROGUE = ("clone_identity", "strong_unknown", "odd_tac", "drive_by", "cautious_copy")
+ROGUE = ("clone_identity", "strong_unknown", "odd_tac", "drive_by", "cautious_copy", "drive_by_unwatched",
+         "drive_by_short", "drive_by_unwatched_short")
 SHORT = dict(pass_s=600, learn_h=2.0, days=0.5)
 CHANGE_KEYS = {"id", "kind", "rogue", "rat", "freq_khz", "pci", "on_ms", "off_ms", "audible_nodes"}
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -61,7 +63,8 @@ class Runs(unittest.TestCase):
                     self.assertLessEqual(c["off_ms"], truth["duration_ms"])
 
     def test_rogue_is_heard_and_present_in_a_stream(self):
-        for name in ROGUE:
+        # Two minutes on a frequency nobody watches is often over before a discovery round reaches it.
+        for name in [n for n in ROGUE if n != "drive_by_unwatched_short"]:
             with self.subTest(name):
                 streams, truth = self.runs[name]
                 c = truth["changes"][0]
@@ -74,6 +77,54 @@ class Runs(unittest.TestCase):
     def test_drive_by_lasts_ten_minutes(self):
         c = self.runs["drive_by"][1]["changes"][0]
         self.assertEqual(c["off_ms"] - c["on_ms"], 600000)
+
+    def test_drive_by_variants(self):
+        for name, minutes, watched in (("drive_by", 10, True), ("drive_by_unwatched", 10, False),
+                                       ("drive_by_short", 2, True), ("drive_by_unwatched_short", 2, False)):
+            with self.subTest(name):
+                streams, truth = self.runs[name]
+                c = truth["changes"][0]
+                self.assertEqual(c["off_ms"] - c["on_ms"], minutes * 60000)
+                before = [r for s in streams.values() for r in s if r["t"] == "obs" and r["rat"] == "lte"
+                          and r["ms"] < c["on_ms"] and abs(r["freq_khz"] - c["freq_khz"]) <= 300]
+                self.assertEqual(bool(before), watched, "a node watches the frequencies it has heard a cell on")
+
+    def test_the_discovery_rotation_meets_a_change_at_any_phase(self):
+        """A real node's rotation is not aligned with a transmitter's switch-on time."""
+        firsts = set()
+        for seed in range(1, 9):
+            city = City(seed, 1)
+            node = run.NodeRun(seed, city, city.nodes[0])
+            at = []
+            real_cycle = node.cycle
+
+            def cycle(t_ms, at=at, node=node, real_cycle=real_cycle):
+                at.append(node.next_slice)
+                real_cycle(t_ms)
+
+            node.cycle = cycle
+            node.run(2 * run.H, 600000, [(run.H, run.H + run.CYCLE_MS)])
+            firsts.add(at[0])
+        self.assertGreater(len(firsts), 3, firsts)
+
+    def test_a_change_can_meet_a_slow_sweep_under_way(self):
+        """A sweep is 25 LTE slices and 4 NR bands at one per 30 s cycle, every 45 min: a node is in one for
+        870 s of 2700 s, about one time in three."""
+        under_way = 0
+        for seed in range(1, 31):
+            city = City(seed, 1)
+            node = run.NodeRun(seed, city, city.nodes[0])
+            at = []
+            real_cycle = node.cycle
+
+            def cycle(t_ms, at=at, node=node, real_cycle=real_cycle):
+                at.append(bool(node.slow_queue))
+                real_cycle(t_ms)
+
+            node.cycle = cycle
+            node.run(2 * run.H, 600000, [(run.H, run.H + run.CYCLE_MS)])
+            under_way += at[0]
+        self.assertTrue(3 <= under_way <= 20, under_way)
 
     def test_cautious_copy_copies_a_real_cell(self):
         streams, truth = self.runs["cautious_copy"]

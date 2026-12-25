@@ -30,9 +30,11 @@ an area. Compared with the original goal:
 ## 2. Rules that hold everywhere
 
 - **Receive only.** No transmit code of the SDR, and no Wi-Fi, Bluetooth or ESP-NOW stack, is linked into the
-  firmware; the build fails otherwise (section 7.4). Limits of this claim: `force_txon_mode` stays linked and
-  uncalled (`NM/apps/cell_scan/no_tx.cmake`, code), and whether Espressif's PHY calibration at boot radiates
-  has not been measured.
+  firmware; the build fails otherwise (section 7.4). Limits of this claim: `force_txon_mode` is linked and
+  called. The receive path calls it only to force transmit off
+  (`NM/components/common/esp_sdr/src/esp_sdr_rx.c:67`, code); the one call that turns it on is in
+  `esp_sdr_tx_front_end` (`esp_sdr_tx.c:65`), which the symbol check rejects. Whether Espressif's PHY
+  calibration at boot radiates has not been measured.
 - **Cell broadcast only.** No paging, no IMSI, TMSI or phone RNTI, no uplink decoding. The scanner reads SIB1
   with the broadcast SI-RNTI 0xFFFF only (code). Raw samples are processed in RAM and never stored or sent.
   A capture can contain phone uplink energy (TDD 2.5 GHz, and the edges of the 40 MS/s image check).
@@ -107,7 +109,11 @@ The real schema will differ.
 | 15/20 MHz turbo workspace (upstream, per decode) | 128 KB | PSRAM |
 | Rule table, 128 cells x 160 B | 20 KB | PSRAM, allocated once at start |
 | Ring, 512 slots x 205 B | 103 KB | PSRAM, allocated once at start |
-| This project's other internal static data | at most 8 KB (target) | internal |
+| This project's other internal static data | 14.3 KB of `.bss` (measured, PC build); the 8 KB target is not met | internal |
+
+The 14.3 KB is the sum of `.bss` over the objects of `firmware/sentinel/main` and `logic`, built with MSVC x64
+against stand-in ESP-IDF headers (9.3 KB of it in `sn_scan`). The ESP32-S3 link will differ and has not been
+made. Nothing was moved to PSRAM for it; that is the fallback if the image does not fit (gate G1).
 
 PSRAM is required. It is needed for 15/20 MHz SIB1 anyway.
 
@@ -224,7 +230,12 @@ synth.c sib1.c nr.c`, a wrapper `.c` that `#include`s `nr_scan.c` to reach its s
   `CS_SHIFTS_WIDE`. After each call restore the node's own correction: `scan_run` may replace it
   (`NMs/scan.c:455-458`). Never call or copy `calibrate()`; use `cs_xtal_*` once, during learning, and store
   with `board_xtal_store`. Flash is written only between scans.
-- Each `scan_run` or `nr_scan` call gets the next `scan_id`, except that all watch steps of one cycle share
+- `scan_run` stops when its 32-cell table is full. The firmware then calls it again from the highest
+  frequency returned, at most 4 calls for one slice, all under the slice's `scan_id` and coverage record;
+  `table_full` is set only if the last call filled too. `nr_scan` takes a band, so an NR step cannot resume.
+- A stored baseline that exists and cannot be read is not saved over until the operator gives a `learn`
+  command (`logic/sf_baseline.h`).
+- Each `scan_run` or `nr_scan` step gets the next `scan_id`, except that all watch steps of one cycle share
   one id and one coverage record (ranges in chunks of 16). Observations precede their coverage.
 - Mapping from `struct cell`: `signal_cdb`/`snr_cdb` = dB x 100 rounded and clamped; `xtal_ppb` = `ppb` only
   with a MIB (outside +-50000: 0 and no PRECISE); PRECISE = `xtal_ok`; a SIB1 with any MCC or MNC outside
@@ -264,6 +275,8 @@ Keys file (keep it under `private/`): `{"nodes":[{"node_id":7,"name":"window","k
   A bad magic, length, unknown node or bad tag closes the connection and is counted. Bounded connections,
   bounded buffers, idle timeout.
 - A node whose NVS was erased restarts boot_id and is refused until the operator runs `--reset-node ID`.
+  Give it a new key at the same time: with the old key, one captured or queued old frame restores the old
+  replay state and the node's new records are discarded again.
 - **Storage:** raw records 30 days, hourly per-node per-cell aggregates 1 year, incidents until deleted with a
   cap of 1,000 and their evidence copied. `PRAGMA journal_mode=WAL`, `synchronous=FULL`, a page-count cap,
   bounded expiry batches. All configurable.
@@ -273,9 +286,12 @@ Keys file (keep it under `private/`): `{"nodes":[{"node_id":7,"name":"window","k
   incident every day. Found by the end-to-end runs on tuning seeds.) Five or more different cells from
   one node within 10 min are grouped as one "many cells changed" incident. The same `(PLMN, cell_id)` reported
   on different keys by different nodes is shown on the incident. Operator states: open, explained, dismissed.
+  A closed incident absorbs repeats and is reopened by a new cell, or by a reason, identity or listed network
+  that this cell has not shown before, whatever the incident's other cells have shown.
   Show incidents per node-week against the budget of one.
 - **Health:** a node is silent after 5 missed heartbeats; also show ring drops, events dropped, capture
-  failures, free heap, rejected frames. Silence is never treated as cells disappearing.
+  failures, free heap, rejected frames, a full rule table (heartbeat flag) and the last scan that did not
+  cover its range. Silence is never treated as cells disappearing.
 - **Dashboard:** timeline, cell list, node health, one explanation page per incident with each reason,
   observed and expected values and the ordinary causes from section 8. No external resources, no inline script,
   `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'`, all received text
@@ -312,8 +328,12 @@ Absent values are 0, false or empty and follow the strict rules of `cell_record.
 
 Scenarios: benign `stable`, `new_small_cell`, `replanning`, `outage`, `event_cell`, `node_moved`; rogue
 `clone_identity`, `strong_unknown`, `odd_tac`, `drive_by` (on 10 min), `cautious_copy` (copies a neighbour's
-identity, frequency and PCI at a modest level). All include fading, missed detections, missing details and
-crystal drift. A pass interval option (`--pass-s`) keeps week-long runs small. Fixed seed, identical output.
+identity, frequency and PCI at a modest level). `drive_by` uses the frequency of the node's strongest real
+cell, which the node watches; `drive_by_unwatched` uses a carrier no node has heard a cell on; `drive_by_short`
+and `drive_by_unwatched_short` are the same passes in 2 min. All include fading, missed detections, missing
+details and crystal drift. A pass interval option (`--pass-s`) keeps week-long runs small; where the 30 s cycle
+takes over around a change, each node's place in the discovery rotation is drawn at random. Fixed seed,
+identical output.
 
 `py -3 -m sim.score DIR --replay PATH` converts each node file to frames with `tools/cell_record.py`, runs the
 replay tool, forms incidents as in 6.5 and reports, as JSON: per change detected or not and after how long,
@@ -384,20 +404,24 @@ transmitting then is learned as normal, so the operator reviews the list. After 
 reported enters the baseline without `accept`.
 
 Persistence: a new cell is reported once it was seen in `new_confirm` distinct scans (`new_confirm_no_mib`
-without a MIB); a changed value on a learned cell after `change_confirm` consecutive sightings that carry that
-value. A scan without the detail neither confirms nor resets. All reasons that hold at that moment go into one
-event, sorted by code, with `score` = sum of points. An event repeats for a cell only with a new reason or
-after the cooldown. Events below the report score are still returned (without `UNUSUAL`) for the log.
+without a MIB). A changed broadcast value on a learned cell (identity, width, ports, barred, NR MIB) is
+reported once `change_confirm` of its last 8 sightings that carried the value differed from the baseline, and
+the latest one still differs; the differing values need not be equal, and need not be consecutive. A level or
+frequency change needs `change_confirm` consecutive sightings. A scan without the detail neither confirms nor
+resets. All reasons that hold at that moment go into one event, sorted by code, with `score` = sum of points.
+An event repeats for a cell only with a new reason or after the cooldown, except that an event at the report
+score is also sent if none was sent for the cell in this cooldown. Events below the report score are still
+returned (without `UNUSUAL`) for the log.
 
 | Code | Holds when | Points | observed / expected | Ordinary causes to print |
 |---|---|---:|---|---|
 | 1 NEW_CELL | confirmed cell not in the baseline | 2 | level / 0 | new site or sector, small cell, replanning, distant cell in unusual propagation |
-| 2 NEW_PLMN | first PLMN of its SIB1 is on no learned cell | 2 | PLMN / 0 | network build-out, sharing, private or test network, first decode of a weak cell |
+| 2 NEW_PLMN | a PLMN of its SIB1 is on no learned cell | 2 | first such PLMN / 0 | network build-out, sharing, private or test network, first decode of a weak cell |
 | 3 NEW_TAC | TAC not learned for that PLMN | 2 | TAC / 0 | tracking area replanning |
 | 4 STRONG_NEW | new cell at least `strong_new_cdb` above the median of the learned cells of its RAT seen in the window: those within 100 MHz if 2 or more, else all of them, at least 2 | 2 | level / median | a nearby small or temporary cell |
 | 5 IDENTITY_CHANGED | learned cell, other cell identity (PLMN or TAC changes add their own reasons) | 4 | new / old cell id | a farther cell with the same PCI now stronger, replanning |
-| 6 PLMN_CHANGED | learned cell, other first PLMN | 4 | new / old PLMN | the same, refarming |
-| 7 TAC_CHANGED | learned cell, same PLMN, other TAC | 4 | new / old TAC | tracking area replanning |
+| 6 PLMN_CHANGED | learned cell, a PLMN added to its list, or its first one no longer listed | 4 | added (else new first) / old first PLMN | the same, network sharing, refarming |
+| 7 TAC_CHANGED | learned cell, its first PLMN still listed, other TAC | 4 | new / old TAC | tracking area replanning |
 | 8 IDENTITY_REUSED | this `(PLMN, cell id)` is learned on another key | 3 | this / other frequency in kHz | PCI replanning, refarming |
 | 9 LEVEL_JUMP | learned cell at least `level_jump_cdb` above its level, after common shift | 2 | level / learned | multipath, moved object or antenna, antenna retilt |
 | 10 WIDTH_CHANGED | MIB bandwidth differs | 2 | nprb / old | refarming, energy saving |
@@ -422,8 +446,15 @@ Further behaviour:
 - Common shift (median of latest minus learned level over learned cells seen in the window, at least 3) is
   subtracted before LEVEL_JUMP and STRONG_NEW.
 - Level baseline: running mean, moving only when the residual is under half the jump threshold, by
-  `residual/32` clamped to +-50 cdB. A different `rx_gain` restarts the cell's level statistics.
+  `residual/32` clamped to +-50 cdB, and never more than 300 cdB from the level learned or accepted, so that
+  a slow rise ends in LEVEL_JUMP. A different `rx_gain` restarts the cell's level statistics.
+- The PLMN list is compared as a set: order, and a dropped entry other than the first, do not count.
 - A pending cell that was never confirmed and is missed `short_lived_misses` times is dropped silently.
+- Table (128 cells): learning fills at most 7/8 of it. With no free slot a new cell replaces, in this order, a
+  pending cell that is gone, a learned cell unheard for 3 days, or the weakest pending cell if the newcomer is
+  stronger (or as strong, against an unconfirmed one); otherwise it is refused. Refusals and removals of
+  learned or confirmed cells are counted and put a flag in the heartbeat. Many strong transmitters can still
+  fill the table.
 
 A score of 4 means two ordinary reasons or one identity change. What this gives for the hard cases:
 
@@ -433,6 +464,9 @@ A score of 4 means two ordinary reasons or one identity change. What this gives 
 - A software base station with default settings (one port, no SIB1) on a real cell's PCI and frequency,
   and stronger, scores PORTS_CHANGED + LEVEL_JUMP = 4.
 - One that copies ports, width and identity and stays modest scores nothing.
+- A stronger copy of a learned TDD cell with the same width and ports scores LEVEL_JUMP (2) and is only
+  logged: no identity is read on TDD, and a different frame layout is not a reason. For an NR cell the report
+  score needs level, MIB and barred all to differ.
 
 All weights and thresholds are assumed.
 
@@ -467,7 +501,7 @@ All weights and thresholds are assumed.
 | G4 site has something to watch | at least 2 cells with a MIB heard at the node's position, and the known-strong one in at least 90 % of passes | move antenna or node; if none, the device is not useful there |
 | G5 measurements | level: 99th percentile of a stable cell's deviation from its median below 8 dB over 72 h (else raise the jump threshold above it); watch cycle at most 60 s | change thresholds or plan |
 | G6 frequency check | 99th percentile of relative ppb of stable cells below 500 over 72 h, warm and cold | leave `freq_check` off for good |
-| G7 quiet trial | 3 calendar weeks after learning with at most 1 false incident per node per week | retune on stored data, restart the 3 weeks |
+| G7 quiet trial | no false incident in 3 calendar weeks after learning. A 95 % Poisson upper bound of 1 per node-week needs 0 in 3 node-weeks, or 1, 2 or 3 in 4.7, 6.3 or 7.8 (computed) | retune on stored data, restart the 3 weeks |
 
 ## 11. Staged roadmap
 

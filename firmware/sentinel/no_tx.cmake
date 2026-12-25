@@ -2,8 +2,9 @@
 # The receive-only check, run after the link (as NoModem's apps/cell_scan/no_tx.cmake): no transmit entry point of
 # the SDR, and no Wi-Fi, Bluetooth or ESP-NOW start or send function, may be in the image.
 #   cmake -DNM=<nm command, may be a list> -DELF=<image> -P no_tx.cmake
-# Not covered: force_txon_mode stays linked and uncalled (it comes with force_rx_gain), and what the PHY radiates
-# during its calibration at boot has not been measured.
+# Not covered: force_txon_mode is linked and called. The receive path calls it only to force transmit off
+# (esp_sdr_rx.c:67). The one call that turns it on is in esp_sdr_tx_front_end (esp_sdr_tx.c:65), which the
+# esp_sdr_tx_ prefix below rejects. What the PHY radiates during its calibration at boot has not been measured.
 if(NOT DEFINED NM OR NOT DEFINED ELF)
   message(FATAL_ERROR "no_tx: give -DNM= and -DELF=")
 endif()

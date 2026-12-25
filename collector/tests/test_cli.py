@@ -10,7 +10,10 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from .support import GOLDEN_COVERAGE, GOLDEN_EVENT, GOLDEN_HEARTBEAT, GOLDEN_OBS, KEY, temp_dir
+from collector.store import Store
+
+from .support import (GOLDEN_COVERAGE, GOLDEN_EVENT, GOLDEN_HEARTBEAT, GOLDEN_OBS, KEY, frame, header, heartbeat,
+                      temp_dir)
 
 ROOT = Path(__file__).resolve().parents[2]
 LINES = "boot noise\n" + "".join(
@@ -66,6 +69,13 @@ class EndToEnd(unittest.TestCase):
         db = str(self.dir / "c.db")
         done = self.run_module("collector", "--db", db, "--reset-node", "7")
         self.assertEqual((done.returncode, "not in the database" in done.stdout), (1, True), done.stderr)
+        store = Store(db)  # a node the collector has heard
+        hdr = header(3)
+        store.ingest(hdr, heartbeat(), frame(hdr, heartbeat()))
+        store.close()
+        done = self.run_module("collector", "--db", db, "--reset-node", "7")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("give the node a new key", done.stdout)
         self.assertEqual(self.run_module("collector", "--db", db).returncode, 2)
         self.assertEqual(self.run_module("collector.forward", "--to", "nowhere").returncode, 2)
 

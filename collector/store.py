@@ -29,6 +29,9 @@ MANY_WINDOW_MS = 10 * 60 * 1000  # ... within this time are one "many cells chan
 SILENT_AFTER_MS = 5 * 60 * 1000  # 5 heartbeats of 60 s
 BUDGET_WINDOW_MS = 28 * DAY_MS
 UNUSUAL = 0x01
+COV_PARTIAL = 0x01 | 0x02    # CS_COV_STOPPED_EARLY, CS_COV_TABLE_FULL
+PLMN_REASONS = (2, 6)        # NEW_PLMN, PLMN_CHANGED: the observed value is a listed network
+MAX_IDENTITIES = 16          # per cell of an incident; the latest are kept
 HAS_MIB, HAS_SIB1 = 0x0001, 0x0002
 STATES = ("open", "explained", "dismissed")
 QUERY_LIMIT = 2000
@@ -63,13 +66,14 @@ _EVENT_SQL = ", ".join(f"{c} {'TEXT' if c == 'reasons' else 'INTEGER'}" for c in
 
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS nodes(node_id INTEGER PRIMARY KEY, boot_id INTEGER, seq INTEGER,
-    offset_boot INTEGER, offset_ms INTEGER, last_recv_ms INTEGER, hb TEXT, hb_recv_ms INTEGER);
+    offset_boot INTEGER, offset_ms INTEGER, last_recv_ms INTEGER, hb TEXT, hb_recv_ms INTEGER,
+    partial_ms INTEGER, partial_flags INTEGER);
 CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY, node_id INTEGER, type INTEGER, recv_ms INTEGER,
     t_ms INTEGER, frame BLOB);
 CREATE INDEX IF NOT EXISTS records_recv ON records(recv_ms);
 CREATE TABLE IF NOT EXISTS cells(id INTEGER PRIMARY KEY, node_id INTEGER, rat INTEGER, pci INTEGER,
     freq_khz INTEGER, first_ms INTEGER, last_ms INTEGER, n INTEGER, signal_cdb INTEGER, nprb INTEGER,
-    ports INTEGER, mcc INTEGER, mnc INTEGER, mnc_digits INTEGER, tac INTEGER, cell_id INTEGER);
+    ports INTEGER, mcc INTEGER, mnc INTEGER, mnc_digits INTEGER, tac INTEGER, cell_id INTEGER, plmns TEXT);
 CREATE INDEX IF NOT EXISTS cells_key ON cells(node_id, rat, pci);
 CREATE INDEX IF NOT EXISTS cells_identity ON cells(cell_id);
 CREATE TABLE IF NOT EXISTS hourly(node_id INTEGER, hour INTEGER, rat INTEGER, pci INTEGER, freq_khz INTEGER,
@@ -81,7 +85,8 @@ CREATE INDEX IF NOT EXISTS events_recv ON events(recv_ms);
 CREATE INDEX IF NOT EXISTS events_node ON events(node_id, boot_id, uptime_ms);
 CREATE TABLE IF NOT EXISTS incidents(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, state TEXT,
     first_ms INTEGER, last_ms INTEGER, mask INTEGER, max_score INTEGER, nevents INTEGER);
-CREATE TABLE IF NOT EXISTS incident_cells(incident_id INTEGER, rat INTEGER, pci INTEGER, freq_khz INTEGER);
+CREATE TABLE IF NOT EXISTS incident_cells(incident_id INTEGER, rat INTEGER, pci INTEGER, freq_khz INTEGER,
+    mask INTEGER, identities TEXT);
 CREATE INDEX IF NOT EXISTS incident_cells_key ON incident_cells(rat, pci);
 CREATE INDEX IF NOT EXISTS incident_cells_id ON incident_cells(incident_id);
 CREATE TABLE IF NOT EXISTS incident_nodes(incident_id INTEGER, node_id INTEGER,
@@ -92,6 +97,10 @@ CREATE INDEX IF NOT EXISTS evidence_incident ON evidence(incident_id);
 CREATE INDEX IF NOT EXISTS evidence_event ON evidence(event_id);
 CREATE INDEX IF NOT EXISTS evidence_node ON evidence(node_id, boot_id, uptime_ms);
 """
+# Columns added after the first schema: a database from before gets them.
+_ADDED_COLUMNS = (("nodes", "partial_ms", "INTEGER"), ("nodes", "partial_flags", "INTEGER"),
+                  ("cells", "plmns", "TEXT"), ("incident_cells", "mask", "INTEGER"),
+                  ("incident_cells", "identities", "TEXT"))
 _TABLES = ("nodes", "records", "cells", "hourly", "node_hours", "events", "incidents", "evidence")
 
 
@@ -110,6 +119,9 @@ class Store:
         for pragma in ("journal_mode=WAL", "synchronous=FULL", "journal_size_limit=4194304"):
             self._db.execute(f"PRAGMA {pragma}").fetchall()
         self._db.executescript(_SCHEMA)
+        for table, column, kind in _ADDED_COLUMNS:
+            if column not in [r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")]:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         # SQLite keeps the cap at the current size if the file is already larger.
         self._db.execute(f"PRAGMA max_page_count={int(limits.max_pages)}").fetchall()
 
@@ -191,6 +203,9 @@ class Store:
         elif header.type == cr.HEARTBEAT:
             self._db.execute("UPDATE nodes SET hb=?, hb_recv_ms=? WHERE node_id=?",
                              (json.dumps(dataclasses.asdict(body)), now, node))
+        elif header.type == cr.COVERAGE and body.flags & COV_PARTIAL:
+            self._db.execute("UPDATE nodes SET partial_ms=?, partial_flags=? WHERE node_id=?",
+                             (now, body.flags, node))
         elif header.type == cr.EVENT:
             self._event(header, body, now, t_ms, uptime)
         return IngestResult(True, False, False, boot, seq)
@@ -214,8 +229,10 @@ class Store:
             self._db.execute("UPDATE cells SET nprb=?, ports=? WHERE id=?", (obs.nprb, obs.ports, cell_row))
         if obs.flags & HAS_SIB1 and obs.plmn:
             p = obs.plmn[0]
-            self._db.execute("UPDATE cells SET mcc=?, mnc=?, mnc_digits=?, tac=?, cell_id=? WHERE id=?",
-                             (p.mcc, p.mnc, p.mnc_digits, obs.tac, obs.cell_id, cell_row))
+            listed = json.dumps([[q.mcc, q.mnc, q.mnc_digits] for q in obs.plmn])
+            self._db.execute("UPDATE cells SET mcc=?, mnc=?, mnc_digits=?, tac=?, cell_id=?, plmns=? "
+                             "WHERE id=?",
+                             (p.mcc, p.mnc, p.mnc_digits, obs.tac, obs.cell_id, listed, cell_row))
         self._db.execute(
             "INSERT INTO hourly VALUES(?,?,?,?,?,1,?,?,?) ON CONFLICT(node_id, hour, rat, pci, freq_khz) "
             "DO UPDATE SET n=n+1, sum_cdb=sum_cdb+excluded.sum_cdb, min_cdb=MIN(min_cdb, excluded.min_cdb), "
@@ -301,9 +318,17 @@ class Store:
         inc = self._one("SELECT * FROM incidents WHERE id=?", (incident,))
         if inc is None:
             return
-        # A closed incident absorbs repeats. A reason or a cell it has not seen reopens it.
-        cells = self._all("SELECT * FROM incident_cells WHERE incident_id=?", (incident,))
-        unseen = row["mask"] & ~inc["mask"] or not any(_same_cell(row, c) for c in cells)
+        # A closed incident absorbs repeats. A cell it has not seen reopens it, and so does a reason or an
+        # identity that this cell has not shown, whatever the incident's other cells have.
+        mine = [c for c in self._all("SELECT * FROM incident_cells WHERE incident_id=?", (incident,))
+                if _same_cell(row, c)]
+        unseen = not mine
+        if mine:
+            mask, known = 0, set()
+            for c in mine:
+                mask |= inc["mask"] if c["mask"] is None else c["mask"]
+                known.update(json.loads(c["identities"] or "[]"))
+            unseen = bool(row["mask"] & ~mask) or any(i not in known for i in _identities(row))
         state = "open" if inc["nevents"] and unseen else inc["state"]
         self._db.execute(
             "UPDATE incidents SET state=?, first_ms=MIN(first_ms, ?), last_ms=MAX(last_ms, ?), mask=?, "
@@ -321,10 +346,17 @@ class Store:
                              "ORDER BY id LIMIT 1 OFFSET ?)", (incident, half))
 
     def _add_members(self, incident, row):
-        cells = self._all("SELECT * FROM incident_cells WHERE incident_id=?", (incident,))
-        if not any(_same_cell(row, c) for c in cells) and len(cells) < self.limits.max_evidence:
+        cells = self._all("SELECT rowid AS rid, * FROM incident_cells WHERE incident_id=?", (incident,))
+        mine = next((c for c in cells if _same_cell(row, c)), None)
+        if mine is not None:
+            known = json.loads(mine["identities"] or "[]")
+            known += [i for i in _identities(row) if i not in known]
+            self._db.execute("UPDATE incident_cells SET mask=?, identities=? WHERE rowid=?",
+                             ((mine["mask"] or 0) | row["mask"], json.dumps(known[-MAX_IDENTITIES:]), mine["rid"]))
+        elif len(cells) < self.limits.max_evidence:
             self._insert("incident_cells", {"incident_id": incident, "rat": row["rat"], "pci": row["pci"],
-                                            "freq_khz": row["freq_khz"]})
+                                            "freq_khz": row["freq_khz"], "mask": row["mask"],
+                                            "identities": json.dumps(_identities(row))})
         self._db.execute("INSERT OR IGNORE INTO incident_nodes VALUES(?, ?)", (incident, row["node_id"]))
 
     def _shrink(self, incident, moved):
@@ -489,6 +521,15 @@ class Store:
             incidents = self._one("SELECT COUNT(*) AS n FROM incidents WHERE first_ms >= ?", (since,))["n"]
             hours = self._one("SELECT COUNT(*) AS n FROM node_hours WHERE hour >= ?", (since // HOUR_MS,))["n"]
         return {"incidents": incidents, "node_weeks": hours / 168.0}
+
+
+def _identities(row):
+    """What an event says about who the cell is: its identity, and each network named by a PLMN reason."""
+    out = []
+    if row["mnc_digits"]:
+        out.append(f"cell {row['mcc']}/{row['mnc']}/{row['mnc_digits']} {row['tac']} {row['cell_id']}")
+    out += [f"plmn {observed}" for code, _, observed, _ in json.loads(row["reasons"]) if code in PLMN_REASONS]
+    return out
 
 
 def _same_cell(a, b):

@@ -11,6 +11,7 @@
 #include "scan_plan.h"
 #include "sentinel_rules.h"
 
+#include "sf_baseline.h"
 #include "sf_console.h"
 #include "sf_report.h"
 #include "sf_scan.h"
@@ -52,6 +53,8 @@ typedef struct {
     uint32_t scans;
     uint32_t lines_dropped;        /* console writes the host did not take */
     bool was_learning;
+    sf_baseline_t baseline;        /* an unreadable stored one is not saved over */
+    uint32_t table_full_said;      /* status.table_full at the last warning */
     bool have_disc;
     uint32_t last_disc_lo;
     uint64_t save_ms;

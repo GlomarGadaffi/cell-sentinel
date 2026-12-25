@@ -177,6 +177,13 @@ def reasons(*codes):
     return [cr.Reason(c, 1, 0, 0) for c in codes]
 
 
+class TableFullFlag(Base):
+    def test_the_table_full_heartbeat_flag_round_trips(self):
+        header_, _ = golden_records()["heartbeat"]
+        body = hb(flags=0x08)
+        self.assertEqual(cr.decode(cr.encode(header_, body, KEY), KEY)[1].flags, 0x08)
+
+
 class EncodeRules(Base):
     BAD = [
         obs(rat=0), obs(rat=3), obs(freq_khz=0), obs(freq_khz=6000001), obs(pci=504), obs(flags=0x0047),
@@ -196,7 +203,7 @@ class EncodeRules(Base):
         cov(rat=0), cov(flags=8), cov(ranges=[]), cov(ranges=[(1, 1)] * 17), cov(ranges=[(0, 5)]),
         cov(ranges=[(6, 5)]), cov(ranges=[(1, 6000001)]), cov(not_tunable=1, no_capture=2),
         cov(points=100, not_tunable=0xFFFF, no_capture=2), cov(xtal_ppb=-50001),
-        hb(flags=8), hb(rules_cells=97), hb(xtal_ppb=50001), hb(fw_build="a\0b"), hb(fw_build="a\x1fb"),
+        hb(flags=0x10), hb(rules_cells=97), hb(xtal_ppb=50001), hb(fw_build="a\0b"), hb(fw_build="a\x1fb"),
         hb(fw_build="a\x7f"), hb(fw_build="\u00e9"), hb(fw_build="x" * 17), hb(fw_build="ab\0"),
         evt(rat=3), evt(freq_khz=0), evt(pci=504), evt(flags=2), evt(reason_mask=0, reasons=[]),
         evt(reason_mask=0x80007), evt(reasons=reasons(1, 2)), evt(reasons=reasons(1, 2, 3, 4)),
@@ -286,7 +293,7 @@ class DecodeRules(Base):
             (16, 50001, 4), (22, 3, 2), (24, 3, 2), (28, 3, 1), (29, 8, 1), (31, 0, 1), (31, 1, 1),
             (31, 3, 1), (31, 17, 1), (31, 255, 1), (32, 0, 4), (32, 1940001, 4), (44, 6000001, 4)],
         "heartbeat": [
-            (1, 8, 1), (2, 1, 1), (3, 1, 1), (4, 50001, 4), (28, 97, 2), (36, 0x1F, 1), (36, 0x7F, 1),
+            (1, 16, 1), (2, 1, 1), (3, 1, 1), (4, 50001, 4), (28, 97, 2), (36, 0x1F, 1), (36, 0x7F, 1),
             (36, 0x80, 1), (42, ord("x"), 1), (51, ord("x"), 1)],
         "event": [
             (4, 0, 4), (8, 504, 2), (10, 0, 1), (11, 2, 1), (14, 2, 1), (14, 4, 1), (14, 255, 1), (15, 1, 1),

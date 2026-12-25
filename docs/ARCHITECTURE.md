@@ -267,7 +267,9 @@ Keys file (keep it under `private/`): `{"nodes":[{"node_id":7,"name":"window","k
   cap of 1,000 and their evidence copied. `PRAGMA journal_mode=WAL`, `synchronous=FULL`, a page-count cap,
   bounded expiry batches. All configurable.
 - **Incidents:** events with `UNUSUAL` for the same `(rat, pci, frequency within 300 kHz)` from any node
-  within 24 h are one incident; it lists the nodes and the union of reasons. Five or more different cells from
+  within 48 h of its latest event are one incident; it lists the nodes and the union of reasons. (48 h, not 24:
+  a node repeats a persisting cell at its first sighting after the 24 h cooldown, so a 24 h window opened a new
+  incident every day. Found by the end-to-end runs on tuning seeds.) Five or more different cells from
   one node within 10 min are grouped as one "many cells changed" incident. The same `(PLMN, cell_id)` reported
   on different keys by different nodes is shown on the incident. Operator states: open, explained, dismissed.
   Show incidents per node-week against the budget of one.

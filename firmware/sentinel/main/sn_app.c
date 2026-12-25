@@ -88,7 +88,8 @@ static bool alloc_storage(sn_node_t *n)
     n->slots = heap_caps_calloc(SN_RING_SLOTS, sizeof(cs_ring_slot_t), MALLOC_CAP_SPIRAM);
     n->save_buf = heap_caps_calloc(1, CS_RULES_SAVE_MAX(SN_RULES_CELLS), MALLOC_CAP_SPIRAM);
     n->seen = heap_caps_calloc(1, sizeof(sf_seen_t), MALLOC_CAP_SPIRAM);
-    if (n->cells == NULL || n->slots == NULL || n->save_buf == NULL || n->seen == NULL) {
+    if (n->cells == NULL || n->slots == NULL || n->save_buf == NULL || n->seen == NULL ||
+        !sn_scan_alloc()) {
         P("out of PSRAM at start\n");
         return false;
     }
@@ -287,7 +288,11 @@ void app_main(void)
 {
     sdr_os_init();
     (void)esp_log_set_vprintf(sdr_console_vprintf);
-    if (xTaskCreatePinnedToCore(node_task, "sentinel", SN_TASK_STACK, NULL, SN_TASK_PRIO, NULL, SN_CORE) != pdPASS) {
-        P("cell-sentinel: no memory for the task\n");
+    /* Static: from the heap it takes the block that one of the scanner's 24 KB buffers needs. */
+    static StackType_t stack[SN_TASK_STACK / sizeof(StackType_t)];
+    static StaticTask_t task;
+    if (xTaskCreateStaticPinnedToCore(node_task, "sentinel", SN_TASK_STACK / sizeof(StackType_t), NULL, SN_TASK_PRIO,
+                                      stack, &task, SN_CORE) == NULL) {
+        P("cell-sentinel: the task did not start\n");
     }
 }

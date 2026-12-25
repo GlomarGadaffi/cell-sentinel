@@ -93,6 +93,7 @@ void sn_out_heartbeat(sn_node_t *n, const cs_heartbeat_t *hb);
 void sn_out_drain(sn_node_t *n);
 
 /* sn_scan.c: the link wraps, the console bytes and one plan step. */
+bool sn_scan_alloc(void); /* the tables, in PSRAM, once at start */
 void sn_scan_attach(TaskHandle_t task);
 void sn_console_poll(void);
 sf_line_t *sn_console_line(void);

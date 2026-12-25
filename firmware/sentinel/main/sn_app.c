@@ -8,6 +8,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 
+#include <esp_sdr/dl_decode.h>
 #include <esp_sdr/esp_sdr.h>
 #include <esp_sdr/esp_sdr_rx.h>
 
@@ -26,8 +27,7 @@
 #define SN_TASK_PRIO 5
 #define SN_STEP_PAUSE_MS 10u
 #define SN_IDLE_MS 100u
-
-static sn_node_t s_node;
+#define SN_RAM_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 
 uint64_t sn_now_ms(void)
 {
@@ -87,7 +87,8 @@ static bool alloc_storage(sn_node_t *n)
     n->slots = heap_caps_calloc(SN_RING_SLOTS, sizeof(cs_ring_slot_t), MALLOC_CAP_SPIRAM);
     n->save_buf = heap_caps_calloc(1, CS_RULES_SAVE_MAX(SN_RULES_CELLS), MALLOC_CAP_SPIRAM);
     n->seen = heap_caps_calloc(1, sizeof(sf_seen_t), MALLOC_CAP_SPIRAM);
-    if (n->cells == NULL || n->slots == NULL || n->save_buf == NULL || n->seen == NULL) {
+    if (n->cells == NULL || n->slots == NULL || n->save_buf == NULL || n->seen == NULL ||
+        !sn_scan_alloc()) {
         P("out of PSRAM at start\n");
         return false;
     }
@@ -140,10 +141,43 @@ static bool init_rules(sn_node_t *n)
     return true;
 }
 
+/* Internal RAM left after a start-up step. The heap is several separate blocks, so the largest one matters as much as
+ * the total: a buffer that does not fit stops the scanner. */
+static void report_ram(const char *step, int rc)
+{
+    P("ram: %s (%d): free %u, largest %u\n", step, rc, (unsigned)heap_caps_get_free_size(SN_RAM_CAPS),
+      (unsigned)heap_caps_get_largest_free_block(SN_RAM_CAPS));
+}
+
+/* The 10 MHz SIB1 reader takes its decoder's block (9 KB) from the heap at its first call and keeps it. Make that call
+ * now, while there is a block of that size: later there is none, and the reader fails without a word. One sample and
+ * no loaded cell: it allocates and returns. */
+static void reserve_sib1_decoder(void)
+{
+    static const uint32_t no_samples[1];
+    uint8_t none[1];
+    const size_t before = heap_caps_get_free_size(SN_RAM_CAPS);
+    (void)esp_sdr_si_from_capture(no_samples, 1, 0, 5, none, 0);
+    const bool taken = heap_caps_get_free_size(SN_RAM_CAPS) < before;
+    report_ram("SIB1 decoder", taken ? 0 : -1);
+    if (!taken) {
+        P("ram: no room for the SIB1 decoder; identities of 10 MHz cells will not be read\n");
+    }
+}
+
 static void start_node(sn_node_t *n)
 {
-    /* The decoders' 27 KB work arena first, while the internal heap is still in one piece (app_main.c:185-191). */
+    /* The large blocks first, before the radio's start-up splits the internal heap: the decoders' 27 KB work arena
+     * (app_main.c:185-191), then the scanner's 24 + 24 + 16 KB. Upstream takes the latter after the radio; they
+     * need no radio, and this image has less RAM to spare. */
+    report_ram("start", 0);
     int rc = pusch_arena_init();
+    report_ram("decoder arena", rc);
+    if (rc == 0) {
+        rc = scan_init(NULL);
+        report_ram("scan buffers", rc);
+        reserve_sib1_decoder();
+    }
     const bool psram = alloc_storage(n);
 
     n->ring_ok = psram && cs_ring_init(&n->ring, n->slots, SN_RING_SLOTS) == CS_OK;
@@ -171,9 +205,7 @@ static void start_node(sn_node_t *n)
     if (rc == 0) {
         rc = esp_sdr_rx_set_gain(SN_RX_GAIN);
     }
-    if (rc == 0) {
-        rc = scan_init(NULL);
-    }
+    report_ram("radio", rc);
     n->radio_ok = rc == 0;
     if (!n->radio_ok) {
         P("radio: start failed (%d); no scanning\n", rc);
@@ -227,12 +259,18 @@ static void heartbeat(sn_node_t *n)
 
 static void node_task(void *arg)
 {
-    sn_node_t *n = &s_node;
     static cs_plan_step_t step;
     uint64_t beat_ms = 0;
     bool beaten = false;
 
     (void)arg;
+    /* PSRAM: the internal RAM is needed for the scanner. Without PSRAM the node still answers commands. */
+    sn_node_t *const n = heap_caps_calloc_prefer(1, sizeof(*n), 2, MALLOC_CAP_SPIRAM, SN_RAM_CAPS);
+    if (n == NULL) {
+        P("cell-sentinel: no memory for the node\n");
+        vTaskDelete(NULL);
+        return;
+    }
     sn_scan_attach(xTaskGetCurrentTaskHandle());
     P("cell-sentinel %s reset=%d (receive only). `help` lists the commands\n", SN_FW_BUILD, (int)esp_reset_reason());
     start_node(n);
@@ -272,6 +310,8 @@ void app_main(void)
 {
     sdr_os_init();
     (void)esp_log_set_vprintf(sdr_console_vprintf);
+    /* From the heap, as upstream: it lands in the 21 KB block that no scan buffer can use. A static stack came out of
+     * the one block that has to hold two of them, and the scanner did not start (seen in QEMU). */
     if (xTaskCreatePinnedToCore(node_task, "sentinel", SN_TASK_STACK, NULL, SN_TASK_PRIO, NULL, SN_CORE) != pdPASS) {
         P("cell-sentinel: no memory for the task\n");
     }

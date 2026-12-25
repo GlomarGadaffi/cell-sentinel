@@ -3,6 +3,8 @@
  * (main/CMakeLists.txt): they count tunes and captures, and keep console input from aborting a scan. */
 #include <string.h>
 
+#include "esp_heap_caps.h"
+
 #include <esp_sdr/esp_sdr.h>
 #include <esp_sdr/esp_sdr_rx.h>
 
@@ -17,9 +19,15 @@
 static TaskHandle_t s_task;
 static sf_stats_t s_stats;
 static sf_line_t s_line;
-static struct cell s_cells[SCAN_CELLS_MAX];
-static sf_cov_t s_watch;  /* the watch cycle in progress */
-static sf_cov_t s_single; /* a discovery, slow or NR step */
+/* In PSRAM: the internal RAM is needed for the scanner's buffers. Steps run only after sn_scan_alloc() succeeded
+ * (node_task: rules_ok). */
+typedef struct {
+    struct cell cells[SCAN_CELLS_MAX];
+    cs_event_t events[SN_EVENTS_MAX];
+    sf_cov_t watch;  /* the watch cycle in progress */
+    sf_cov_t single; /* a discovery, slow or NR step */
+} sn_scan_tables_t;
+static sn_scan_tables_t *s_tab;
 
 int __real_sdr_console_getc(void);
 int __wrap_sdr_console_getc(void);
@@ -29,6 +37,14 @@ int __real_esp_sdr_rx_capture_at(enum esp_sdr_rate rate, size_t count, struct es
                                  uint64_t at_cycle, uint32_t max_wait_us, uint64_t *t0_out);
 int __wrap_esp_sdr_rx_capture_at(enum esp_sdr_rate rate, size_t count, struct esp_sdr_rx_burst *burst,
                                  uint64_t at_cycle, uint32_t max_wait_us, uint64_t *t0_out);
+
+bool sn_scan_alloc(void)
+{
+    if (s_tab == NULL) {
+        s_tab = heap_caps_calloc(1, sizeof(*s_tab), MALLOC_CAP_SPIRAM);
+    }
+    return s_tab != NULL;
+}
 
 void sn_scan_attach(TaskHandle_t task)
 {
@@ -121,7 +137,7 @@ static void handle_obs(sn_node_t *n, const cs_obs_t *obs)
 static void flush_coverage(sn_node_t *n, sf_cov_t *cov, uint8_t tier)
 {
     static cs_coverage_t rec;
-    static cs_event_t events[SN_EVENTS_MAX];
+    cs_event_t *const events = s_tab->events;
     const uint64_t now = sn_now_ms();
 
     if (cov->n == 0u || tier >= sizeof(n->cov_ms) / sizeof(n->cov_ms[0])) {
@@ -196,8 +212,8 @@ static uint32_t scan_from(sn_node_t *n, uint32_t lo_khz, uint32_t hi_khz, uint32
     const int32_t range[1][2] = {{(int32_t)lo_khz, (int32_t)hi_khz}};
 
     *highest_khz = 0;
-    int found = scan_run(range, 1, (int)CS_PLAN_STEP_KHZ, n->xtal_stored ? SN_SHIFTS_KNOWN : CS_SHIFTS_WIDE, s_cells,
-                         SCAN_CELLS_MAX);
+    int found = scan_run(range, 1, (int)CS_PLAN_STEP_KHZ, n->xtal_stored ? SN_SHIFTS_KNOWN : CS_SHIFTS_WIDE,
+                         s_tab->cells, SCAN_CELLS_MAX);
     sn_apply_xtal(n); /* scan_run may have taken a cell's correction (scan.c:455-458) */
     if (found < 0) {
         found = 0;
@@ -205,10 +221,10 @@ static uint32_t scan_from(sn_node_t *n, uint32_t lo_khz, uint32_t hi_khz, uint32
         found = SCAN_CELLS_MAX;
     }
     for (int i = 0; i < found; i++) {
-        if (s_cells[i].khz > 0 && (uint32_t)s_cells[i].khz > *highest_khz) {
-            *highest_khz = (uint32_t)s_cells[i].khz;
+        if (s_tab->cells[i].khz > 0 && (uint32_t)s_tab->cells[i].khz > *highest_khz) {
+            *highest_khz = (uint32_t)s_tab->cells[i].khz;
         }
-        from_cell(&s_cells[i], &in);
+        from_cell(&s_tab->cells[i], &in);
         if (sf_obs_from_lte(&in, scan_id, SN_RX_GAIN, &obs) == CS_OK) {
             handle_obs(n, &obs);
         }
@@ -330,27 +346,27 @@ void sn_scan_step(sn_node_t *n, const cs_plan_step_t *step)
     const uint64_t now = sn_now_ms();
 
     if (step->tier == CS_TIER_WATCH) {
-        if (s_watch.n == 0u && sf_cov_begin(&s_watch, ++n->scan_id, CS_RAT_LTE, now) != CS_OK) {
+        if (s_tab->watch.n == 0u && sf_cov_begin(&s_tab->watch, ++n->scan_id, CS_RAT_LTE, now) != CS_OK) {
             return;
         }
-        run_lte(n, step, &s_watch);
+        run_lte(n, step, &s_tab->watch);
         n->scans++;
         if (step->end_of_watch) {
-            flush_coverage(n, &s_watch, CS_TIER_WATCH);
+            flush_coverage(n, &s_tab->watch, CS_TIER_WATCH);
         }
         return;
     }
-    flush_coverage(n, &s_watch, CS_TIER_WATCH); /* if the plan changed in the middle of a cycle */
-    if (sf_cov_begin(&s_single, ++n->scan_id, step->rat, now) != CS_OK) {
+    flush_coverage(n, &s_tab->watch, CS_TIER_WATCH); /* if the plan changed in the middle of a cycle */
+    if (sf_cov_begin(&s_tab->single, ++n->scan_id, step->rat, now) != CS_OK) {
         return;
     }
     if (step->rat == CS_RAT_NR) {
-        run_nr(n, step, &s_single);
+        run_nr(n, step, &s_tab->single);
     } else {
-        run_lte(n, step, &s_single);
+        run_lte(n, step, &s_tab->single);
     }
     n->scans++;
-    flush_coverage(n, &s_single, step->tier);
+    flush_coverage(n, &s_tab->single, step->tier);
     if (step->tier == CS_TIER_DISCOVER) {
         if (n->have_disc && step->range.lo_khz <= n->last_disc_lo) {
             derive_crystal(n); /* a whole discovery round is behind us */

@@ -12,6 +12,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0
   },
@@ -27,6 +30,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.06666666666666667,
    "benign_per_node_week": 0.3333333333333333,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 1.0,
    "false_per_node_week_worst_seed": 0.3333333333333333,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -52,22 +58,25 @@
    "observations_per_node_week": 304076,
    "incidents": {
     "false": 0,
-    "benign": 32,
+    "benign": 34,
     "rogue": 0
    },
    "grouping_differs_from_sim_score": 1,
    "false_per_node_week": 0.0,
-   "benign_per_node_week": 2.1333333333333333,
+   "benign_per_node_week": 2.2666666666666666,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 108,
    "changes_audible": 72,
-   "changes_detected": 31,
+   "changes_detected": 33,
    "by_kind": {
     "replan_pci_new": {
      "changes": 36,
      "audible": 24,
-     "detected": 17
+     "detected": 19
     },
     "replan_pci_old": {
      "changes": 36,
@@ -80,14 +89,14 @@
      "detected": 14
     }
    },
-   "delay_s_median": 67.702,
-   "delay_s_max": 168691.844,
+   "delay_s_median": 75.405,
+   "delay_s_max": 452034.844,
    "reason_sets": {
     "3+7": 14,
+    "1+4": 6,
     "1+4+8": 6,
-    "1+4": 5,
     "1+4+8+18": 4,
-    "1+8+18": 2
+    "1+8+18": 3
    }
   },
   "outage": {
@@ -95,14 +104,17 @@
    "node_weeks": 15.0,
    "observations_per_node_week": 306441,
    "incidents": {
-    "false": 2,
+    "false": 3,
     "benign": 0,
     "rogue": 0
    },
    "grouping_differs_from_sim_score": 0,
-   "false_per_node_week": 0.13333333333333333,
+   "false_per_node_week": 0.2,
    "benign_per_node_week": 0.0,
-   "false_per_node_week_worst_seed": 0.6666666666666666,
+   "false_on_target_node": 3,
+   "false_on_target_node_per_node_week": 0.6,
+   "false_worst_node_week": 3.0,
+   "false_per_node_week_worst_seed": 1.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 48,
    "changes_audible": 32,
@@ -130,6 +142,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.6666666666666666,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 10,
@@ -153,23 +168,26 @@
    "node_weeks": 15.0,
    "observations_per_node_week": 320713,
    "incidents": {
-    "false": 5,
-    "benign": 18,
+    "false": 7,
+    "benign": 20,
     "rogue": 0
    },
    "grouping_differs_from_sim_score": 0,
-   "false_per_node_week": 0.3333333333333333,
-   "benign_per_node_week": 1.2,
+   "false_per_node_week": 0.4666666666666667,
+   "benign_per_node_week": 1.3333333333333333,
+   "false_on_target_node": 7,
+   "false_on_target_node_per_node_week": 1.4,
+   "false_worst_node_week": 3.0,
    "false_per_node_week_worst_seed": 1.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 113,
    "changes_audible": 113,
-   "changes_detected": 18,
+   "changes_detected": 20,
    "by_kind": {
     "moved_appear": {
      "changes": 29,
      "audible": 29,
-     "detected": 11
+     "detected": 13
     },
     "moved_gone": {
      "changes": 15,
@@ -182,13 +200,13 @@
      "detected": 7
     }
    },
-   "delay_s_median": 707.1125,
+   "delay_s_median": 1858.091,
    "delay_s_max": 446554.498,
    "reason_sets": {
-    "1+4": 6,
+    "1+4": 7,
+    "1+3+18": 3,
     "1+4+18": 3,
     "1+4+19": 3,
-    "1+3+18": 2,
     "1+3+4+18": 2,
     "1+3+4": 1,
     "1+4+18+19": 1
@@ -206,6 +224,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -241,6 +262,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -275,6 +299,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -309,6 +336,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -343,6 +373,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -381,6 +414,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -416,6 +452,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -454,6 +493,9 @@
    "grouping_differs_from_sim_score": 0,
    "false_per_node_week": 0.0,
    "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
    "false_per_node_week_worst_seed": 0.0,
    "seeds_above_1_false_per_node_week": 0,
    "changes": 5,
@@ -484,21 +526,24 @@
  "benign_pooled": {
   "runs": 30,
   "node_weeks": 90.0,
-  "false": 8,
-  "false_per_node_week": 0.08888888888888889,
-  "benign": 65,
-  "benign_per_node_week": 0.7222222222222222,
+  "false": 11,
+  "false_per_node_week": 0.12222222222222222,
+  "false_on_target_node": 10,
+  "false_on_target_node_per_node_week": 0.3333333333333333,
+  "false_worst_node_week": 3.0,
+  "benign": 69,
+  "benign_per_node_week": 0.7666666666666667,
   "false_many": 0,
   "false_by_cause": [
    {
     "first_cell": "not heard while learning",
-    "first_reasons": "1+3",
-    "incidents": 4
+    "first_reasons": "1+4",
+    "incidents": 6
    },
    {
     "first_cell": "not heard while learning",
-    "first_reasons": "1+4",
-    "incidents": 4
+    "first_reasons": "1+3",
+    "incidents": 5
    }
   ]
  },

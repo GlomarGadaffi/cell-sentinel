@@ -1,0 +1,259 @@
+{
+ "scenarios": {
+  "stable": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 31099,
+   "incidents": {
+    "false": 0,
+    "benign": 0,
+    "rogue": 0
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.0,
+   "benign_per_node_week": 0.0,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
+   "false_per_node_week_worst_seed": 0.0,
+   "seeds_above_1_false_per_node_week": 0
+  },
+  "new_small_cell": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 35619,
+   "incidents": {
+    "false": 0,
+    "benign": 20,
+    "rogue": 0
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.0,
+   "benign_per_node_week": 0.3333333333333333,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
+   "false_per_node_week_worst_seed": 0.0,
+   "seeds_above_1_false_per_node_week": 0,
+   "changes": 20,
+   "changes_audible": 20,
+   "changes_detected": 20,
+   "by_kind": {
+    "new_small_cell": {
+     "changes": 20,
+     "audible": 20,
+     "detected": 20
+    }
+   },
+   "delay_s_median": 30.0,
+   "delay_s_max": 210.0,
+   "reason_sets": {
+    "1+4": 15,
+    "1+4+18": 4,
+    "1+3+4": 1
+   }
+  },
+  "replanning": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 35112,
+   "incidents": {
+    "false": 0,
+    "benign": 108,
+    "rogue": 0
+   },
+   "grouping_differs_from_sim_score": 6,
+   "false_per_node_week": 0.0,
+   "benign_per_node_week": 1.8,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
+   "false_per_node_week_worst_seed": 0.0,
+   "seeds_above_1_false_per_node_week": 0,
+   "changes": 435,
+   "changes_audible": 247,
+   "changes_detected": 123,
+   "by_kind": {
+    "replan_pci_new": {
+     "changes": 141,
+     "audible": 88,
+     "detected": 77
+    },
+    "replan_pci_old": {
+     "changes": 141,
+     "audible": 88,
+     "detected": 0
+    },
+    "replan_tac": {
+     "changes": 153,
+     "audible": 71,
+     "detected": 46
+    }
+   },
+   "delay_s_median": 30.0,
+   "delay_s_max": 269887.5,
+   "reason_sets": {
+    "3+7": 46,
+    "1+4+8": 32,
+    "1+4+8+18": 17,
+    "1+8+18": 13,
+    "1+4": 11,
+    "1+4+18": 3,
+    "1+8": 1
+   }
+  },
+  "outage": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 35179,
+   "incidents": {
+    "false": 12,
+    "benign": 0,
+    "rogue": 0
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.2,
+   "benign_per_node_week": 0.0,
+   "false_on_target_node": 6,
+   "false_on_target_node_per_node_week": 0.3,
+   "false_worst_node_week": 4.0,
+   "false_per_node_week_worst_seed": 1.3333333333333333,
+   "seeds_above_1_false_per_node_week": 2,
+   "changes": 180,
+   "changes_audible": 110,
+   "changes_detected": 0,
+   "by_kind": {
+    "outage": {
+     "changes": 180,
+     "audible": 110,
+     "detected": 0
+    }
+   },
+   "delay_s_median": null,
+   "delay_s_max": null,
+   "reason_sets": {}
+  },
+  "event_cell": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 35237,
+   "incidents": {
+    "false": 0,
+    "benign": 40,
+    "rogue": 0
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.0,
+   "benign_per_node_week": 0.6666666666666666,
+   "false_on_target_node": 0,
+   "false_on_target_node_per_node_week": 0.0,
+   "false_worst_node_week": 0.0,
+   "false_per_node_week_worst_seed": 0.0,
+   "seeds_above_1_false_per_node_week": 0,
+   "changes": 40,
+   "changes_audible": 40,
+   "changes_detected": 40,
+   "by_kind": {
+    "event_cell": {
+     "changes": 40,
+     "audible": 40,
+     "detected": 40
+    }
+   },
+   "delay_s_median": 30.0,
+   "delay_s_max": 1740.0,
+   "reason_sets": {
+    "1+4+18": 39,
+    "1+3+4+18": 1
+   }
+  },
+  "node_moved": {
+   "runs": 20,
+   "node_weeks": 60.0,
+   "observations_per_node_week": 35146,
+   "incidents": {
+    "false": 11,
+    "benign": 44,
+    "rogue": 0
+   },
+   "grouping_differs_from_sim_score": 0,
+   "false_per_node_week": 0.18333333333333332,
+   "benign_per_node_week": 0.7333333333333333,
+   "false_on_target_node": 11,
+   "false_on_target_node_per_node_week": 0.55,
+   "false_worst_node_week": 4.0,
+   "false_per_node_week_worst_seed": 1.3333333333333333,
+   "seeds_above_1_false_per_node_week": 1,
+   "changes": 512,
+   "changes_audible": 512,
+   "changes_detected": 49,
+   "by_kind": {
+    "moved_appear": {
+     "changes": 147,
+     "audible": 147,
+     "detected": 32
+    },
+    "moved_gone": {
+     "changes": 120,
+     "audible": 120,
+     "detected": 0
+    },
+    "moved_level": {
+     "changes": 245,
+     "audible": 245,
+     "detected": 17
+    }
+   },
+   "delay_s_median": 600.0,
+   "delay_s_max": 468825.0,
+   "reason_sets": {
+    "1+4": 25,
+    "1+4+19": 11,
+    "1+4+18": 4,
+    "1+4+18+19": 3,
+    "1+3+4+19": 2,
+    "1+3+18": 1,
+    "1+3+4": 1,
+    "1+3+4+18": 1,
+    "3+9+19": 1
+   }
+  }
+ },
+ "benign_pooled": {
+  "runs": 120,
+  "node_weeks": 360.0,
+  "false": 23,
+  "false_per_node_week": 0.06388888888888888,
+  "false_on_target_node": 17,
+  "false_on_target_node_per_node_week": 0.14166666666666666,
+  "false_worst_node_week": 4.0,
+  "benign": 212,
+  "benign_per_node_week": 0.5888888888888889,
+  "false_many": 1,
+  "false_by_cause": [
+   {
+    "first_cell": "not heard while learning",
+    "first_reasons": "1+3",
+    "incidents": 18
+   },
+   {
+    "first_cell": "not heard while learning",
+    "first_reasons": "1+4",
+    "incidents": 4
+   },
+   {
+    "first_cell": "not heard while learning",
+    "first_reasons": "1+4+19",
+    "incidents": 1
+   }
+  ]
+ },
+ "options": {
+  "pass_s": 600,
+  "learn_h": 48.0,
+  "days": 9.0,
+  "nodes": 3,
+  "freq_check": false,
+  "seeds": "7001-7020"
+ }
+}

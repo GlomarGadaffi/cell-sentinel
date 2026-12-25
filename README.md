@@ -21,10 +21,14 @@ the ordinary explanations.
 - The rule engine, the scan plan and the firmware's portable logic pass their host tests.
 - Records go through the real C rule engine into the real collector, its forwarder and dashboard.
 - In simulation gate G2 of the architecture is met: a strong unknown cell, a cloned identity, an odd tracking
-  area and a 10-minute drive-by on a watched frequency were each detected 20 of 20 times, on the evaluation
-  seeds and on a second set run afterwards, with 0.07 and 0.10 false incidents per node-week in the benign
-  scenarios. A 2-minute drive-by was detected 10 and 7 of 20 times on a watched frequency and 5 and 4 of 20 on
-  an unwatched one. A careful copy of a neighbouring cell was detected 1 of 20 times, and not by being
+  area and a 10-minute drive-by on a watched frequency were each detected 20 of 20 times on each of three sets
+  of seeds, the last one run after the last change to the code. The benign scenarios gave 0.08, 0.11 and 0.07
+  false incidents per node-week. **Those are averages over three nodes of which only one has anything happen to
+  it.** For that node the rate was 0.20, 0.28 and 0.15, and its worst single week had 7 false incidents,
+  against a budget of 1. In the run at the real scan cadence (5 seeds) and the one with 14 days of learning
+  (10 seeds), a moved node averaged 1.40 false incidents in that week, over the budget.
+- A 2-minute drive-by was detected 10, 7 and 9 of 20 times on a watched frequency and 5, 4 and 4 of 20 on an
+  unwatched one. A careful copy of a neighbouring cell was detected 1, 1 and 3 of 20 times, and never by being
   recognised as a copy. A cell that disappears never raises an incident.
 
 ## Not proven
@@ -48,6 +52,15 @@ the ordinary explanations.
   level, MIB and barred all to differ. A change of frame layout is not a rule.
 - A changed identity, width or port count needs 2 differing sightings among the last 8; a transmitter seen
   less often than that against the real cell is not reported. Level and frequency changes need 2 in a row.
+- A new cell that is on for one scan at a time and off for more than 10 minutes in between is forgotten each
+  time and never reported.
+- A transmitter that copies half or more of the cells a node hears, at higher power, moves the level shift the
+  node treats as a change of surroundings, and the level rules stop firing.
+- "Strong" needs something to compare with: with fewer than 2 learned cells of a RAT at a node, a new cell of
+  that RAT without a readable identity (so any NR cell) is only logged, however strong.
+- Two real cells that share a frequency and a physical cell ID and arrive at similar strength look like one
+  cell whose identity keeps changing, and raise identity alerts again and again. The simulator does not
+  produce this; how often a real position hears such a pair is not known.
 - Enough strong transmitters fill the 128-cell rule table and hide weaker new cells; the node then says so.
   An NR band with more than 32 cells is not searched past them.
 - The node sends no heartbeat during an NR scan step, which may take minutes; the collector may show it as

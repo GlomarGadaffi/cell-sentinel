@@ -26,6 +26,7 @@
 #define SN_TASK_PRIO 5
 #define SN_STEP_PAUSE_MS 10u
 #define SN_IDLE_MS 100u
+#define SN_RAM_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 
 static sn_node_t s_node;
 
@@ -140,10 +141,26 @@ static bool init_rules(sn_node_t *n)
     return true;
 }
 
+/* Internal RAM left after a start-up step. The heap is four separate blocks, so the largest one matters as much as
+ * the total: a buffer that does not fit stops the scanner. */
+static void report_ram(const char *step, int rc)
+{
+    P("ram: %s (%d): free %u, largest %u\n", step, rc, (unsigned)heap_caps_get_free_size(SN_RAM_CAPS),
+      (unsigned)heap_caps_get_largest_free_block(SN_RAM_CAPS));
+}
+
 static void start_node(sn_node_t *n)
 {
-    /* The decoders' 27 KB work arena first, while the internal heap is still in one piece (app_main.c:185-191). */
+    /* The large blocks first, before the radio's start-up splits the internal heap: the decoders' 27 KB work arena
+     * (app_main.c:185-191), then the scanner's 24 + 24 + 16 KB. Upstream takes the latter after the radio; they
+     * need no radio, and this image has less RAM to spare. */
+    report_ram("start", 0);
     int rc = pusch_arena_init();
+    report_ram("decoder arena", rc);
+    if (rc == 0) {
+        rc = scan_init(NULL);
+        report_ram("scan buffers", rc);
+    }
     const bool psram = alloc_storage(n);
 
     n->ring_ok = psram && cs_ring_init(&n->ring, n->slots, SN_RING_SLOTS) == CS_OK;
@@ -171,9 +188,7 @@ static void start_node(sn_node_t *n)
     if (rc == 0) {
         rc = esp_sdr_rx_set_gain(SN_RX_GAIN);
     }
-    if (rc == 0) {
-        rc = scan_init(NULL);
-    }
+    report_ram("radio", rc);
     n->radio_ok = rc == 0;
     if (!n->radio_ok) {
         P("radio: start failed (%d); no scanning\n", rc);

@@ -402,7 +402,7 @@ static void test_new_cell(void)
 
     setup(&g_fx, b); /* benign: heard in one scan only */
     CHECK(plus(&g_fx, b, x) == 0u);
-    for (i = 0; i < 10; i++) {
+    for (i = 0; i < 25; i++) {
         CHECK(round_of(&g_fx, b, 3) == 0u);
     }
     CHECK(!find_cell(&g_fx, MHZ(1940), 99, &info));
@@ -514,12 +514,13 @@ static void test_strong_new(void)
     CHECK(g_fx.ev[1].pci == 51u && (g_fx.ev[1].reason_mask & BIT(CS_RSN_STRONG_NEW)) != 0u);
     CHECK(reason(&g_fx.ev[1], CS_RSN_STRONG_NEW)->expected == -7000);
 
-    setup(&g_fx, b); /* benign: the anchors were last heard before the window, so there is nothing to compare */
+    setup(&g_fx, b); /* anchors unheard for longer than the window: their learned levels still serve */
     g_fx.now += 700000;
     x = lte(MHZ(1940), 99, -2000);
     CHECK(one(&g_fx, x) == 0u);
-    CHECK(one(&g_fx, x) >= 1u);
-    CHECK((g_fx.ev[0].reason_mask & BIT(CS_RSN_STRONG_NEW)) == 0u);
+    CHECK(one(&g_fx, x) == 1u);
+    CHECK(g_fx.ev[0].reason_mask == (BIT(CS_RSN_NEW_CELL) | BIT(CS_RSN_STRONG_NEW)));
+    CHECK(reason(&g_fx.ev[0], CS_RSN_STRONG_NEW)->expected == -5100);
 
     setup(&g_fx, b); /* benign: the anchors were measured with another receiver gain */
     x = lte(MHZ(1940), 99, -2000);
@@ -1145,9 +1146,9 @@ static void test_short_lived(void)
     CHECK(round_of(&g_fx, b, 3) == 1u);
     CHECK(g_fx.ev[0].score == 3u && g_fx.ev[0].flags == 0u);
 
-    setup(&g_fx, b); /* never confirmed: dropped without a word */
+    setup(&g_fx, b); /* never confirmed: dropped without a word once unheard for the window */
     CHECK(plus(&g_fx, b, lte(MHZ(1940), 99, -4000)) == 0u);
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < 25; i++) {
         CHECK(round_of(&g_fx, b, 3) == 0u);
     }
     CHECK(status_of(&g_fx).cells == 3u);
@@ -1475,6 +1476,146 @@ static void test_table_under_pressure(void)
     next_scan(&g_fx);
     CHECK(see(&g_fx, lte(MHZ(2160), 98, -5100)) == CS_OK);
     CHECK(!find_cell(&g_fx, MHZ(2150), 40, &info) && find_cell(&g_fx, MHZ(1940), 10, &info));
+}
+
+/* ---- evasions found by the second review ---------------------------------------------------------- */
+
+/* `rounds` scans of the neighbourhood in which `x` is on air in every `period`th. Returns how many events at the
+ * report score named it, and in *logged the others. */
+static unsigned pulse(fx_t *f, const cs_obs_t b[3], cs_obs_t x, unsigned period, unsigned rounds,
+                      unsigned *logged)
+{
+    unsigned i, k, unusual = 0;
+    *logged = 0;
+    for (i = 0; i < rounds; i++) {
+        const unsigned n = (i % period) == 0u ? plus(f, b, x) : round_of(f, b, 3);
+        for (k = 0; k < n; k++) {
+            if (f->ev[k].pci == x.pci && f->ev[k].flags == CS_EVT_UNUSUAL) {
+                unusual++;
+            } else {
+                (*logged)++;
+            }
+        }
+    }
+    return unusual;
+}
+
+static void test_pulsing_new_cell(void)
+{
+    cs_obs_t b[3], x;
+    cs_rules_cell_info_t info;
+    unsigned logged = 0;
+    g_test = "pulsing";
+    x = sib(lte(MHZ(1960), 77, -1000), 999, 99, 7777, 500);
+
+    /* One scan in four (30 s every 2 min): reported as new, then as short-lived, once each in the cooldown. */
+    setup(&g_fx, b);
+    CHECK(pulse(&g_fx, b, x, 4, 40, &logged) == 2u && logged == 0u);
+
+    /* A gap of exactly the window (20 scans of 30 s) is still the same cell: its second sighting confirms it. */
+    setup(&g_fx, b);
+    CHECK(pulse(&g_fx, b, x, 20, 21, &logged) == 1u && logged == 0u);
+
+    /* The limit that remains: one scan longer and it is forgotten between appearances. */
+    setup(&g_fx, b);
+    CHECK(pulse(&g_fx, b, x, 21, 210, &logged) == 0u && logged == 0u);
+    CHECK(!find_cell(&g_fx, MHZ(1960), 77, &info) || info.sightings == 1u);
+}
+
+/* The real cells are jammed (or otherwise unheard) for longer than the window, then a cell without SIB1 appears. */
+static void test_jam_then_new_cell(void)
+{
+    cs_obs_t b[3], x;
+    cs_rules_cell_info_t info;
+    unsigned i;
+    g_test = "jam_then_new";
+    x = lte(MHZ(1960), 77, -4100);
+    x.ports = 1;
+
+    setup(&g_fx, b); /* 30 minutes of nothing */
+    for (i = 0; i < 60; i++) {
+        (void)round_of(&g_fx, NULL, 0);
+    }
+    CHECK(one(&g_fx, x) == 0u);
+    CHECK(one(&g_fx, x) == 1u);
+    CHECK(g_fx.ev[0].reason_mask == (BIT(CS_RSN_NEW_CELL) | BIT(CS_RSN_STRONG_NEW)));
+    CHECK(g_fx.ev[0].score == 4u && g_fx.ev[0].flags == CS_EVT_UNUSUAL);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_STRONG_NEW)->expected == -5100);
+
+    setup(&g_fx, b); /* benign: 999 cdB over the learned median */
+    g_fx.now += 1800000;
+    x.signal_cdb = -4101;
+    CHECK(one(&g_fx, x) == 0u);
+    CHECK(one(&g_fx, x) == 1u);
+    CHECK(g_fx.ev[0].reason_mask == BIT(CS_RSN_NEW_CELL));
+
+    /* A RAT with fewer than two learned cells has no reference: the documented limit. */
+    setup(&g_fx, b);
+    for (i = 0; i < 2; i++) {
+        next_scan(&g_fx);
+        CHECK(see(&g_fx, nr(MHZ(1960), 501, 3000)) == CS_OK);
+        {
+            cs_coverage_t c = cov_all(g_fx.scan, CS_RAT_NR);
+            cover_rec(&g_fx, &c);
+        }
+    }
+    CHECK(g_fx.nev == 1u && g_fx.ev[0].reason_mask == BIT(CS_RSN_NEW_CELL) && g_fx.ev[0].score == 2u);
+    CHECK(find_cell(&g_fx, MHZ(1960), 501, &info));
+}
+
+/* A learned cell whose SIB1 was never read, then shows the identity another learned cell has. */
+static void test_first_sib_with_a_reused_identity(void)
+{
+    cs_rules_config_t c = manual_config();
+    cs_obs_t b[3], four[4];
+    cs_rules_cell_info_t info;
+    unsigned i, n = 0;
+    g_test = "first_sib_reused";
+    base_cells(b);
+    memcpy(four, b, 3 * sizeof b[0]);
+    four[3] = lte(MHZ(2150), 40, -5600);
+    fx_init(&g_fx, &c, CAP);
+    learn(&g_fx, four, 4, 12);
+    four[3] = sib(four[3], 1, 1, 100, 1001); /* the identity of the cell on 1940 */
+    CHECK(round_of(&g_fx, four, 4) == 0u);
+    CHECK(round_of(&g_fx, four, 4) == 1u);
+    CHECK(g_fx.ev[0].pci == 40u && g_fx.ev[0].reason_mask == BIT(CS_RSN_IDENTITY_REUSED));
+    CHECK(g_fx.ev[0].score == 3u && g_fx.ev[0].flags == 0u);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_IDENTITY_REUSED)->observed == 2150000);
+    CHECK(reason(&g_fx.ev[0], CS_RSN_IDENTITY_REUSED)->expected == 1940000);
+    for (i = 0; i < 20; i++) {
+        n += round_of(&g_fx, four, 4);
+    }
+    CHECK(n == 0u);
+    CHECK(find_cell(&g_fx, MHZ(2150), 40, &info) && !info.has_identity); /* not taken into the baseline */
+}
+
+/* The documented limit of the common shift: a transmitter that raises half of the learned cells moves it. */
+static void test_common_shift_can_be_driven(void)
+{
+    unsigned k, i, unusual;
+    g_test = "driven_shift";
+    for (k = 1; k <= 2u; k++) {
+        cs_rules_config_t c = manual_config();
+        cs_obs_t four[4];
+        base_cells(four);
+        four[3] = sib(lte(MHZ(2150), 40, -5100), 1, 1, 100, 1004);
+        fx_init(&g_fx, &c, CAP);
+        learn(&g_fx, four, 4, 12);
+        for (i = 0; i < k; i++) {
+            four[i].signal_cdb = (int16_t)(four[i].signal_cdb + 2000);
+            four[i].ports = 4;
+        }
+        unusual = 0;
+        for (i = 0; i < 10; i++) {
+            const unsigned n = round_of(&g_fx, four, 4);
+            unsigned j;
+            for (j = 0; j < n; j++) {
+                unusual += g_fx.ev[j].flags == CS_EVT_UNUSUAL;
+            }
+        }
+        CHECK(k == 1u ? unusual == 1u : unusual == 0u);
+    }
 }
 
 /* ---- learning, operator actions, table, persistence, arguments ---------------------------------- */
@@ -1959,6 +2100,10 @@ int main(void)
     test_logged_reasons_do_not_hide_an_unusual_one();
     test_slow_ramp();
     test_table_under_pressure();
+    test_pulsing_new_cell();
+    test_jam_then_new_cell();
+    test_first_sib_with_a_reused_identity();
+    test_common_shift_can_be_driven();
     test_more_than_eight_reasons();
     test_save_and_load();
     test_arguments();

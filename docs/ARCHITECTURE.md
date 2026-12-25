@@ -105,7 +105,7 @@ The real schema will differ.
 | Radio dump banks, removed at link time; static image must end below | 192 KB | `NM/components/common/esp_sdr/radio_guard.ld` |
 | Scan buffers (`SCAN_FLOATS`, 8-byte aligned) | 64 KB | internal, static or allocated once at start |
 | Decoder work arena (upstream, once) | 27 KB | internal heap |
-| Scan task / PHY worker stacks | 16 KB / 6 KB | internal |
+| Scan task / PHY worker stacks | 20 KB / 6 KB | internal |
 | 15/20 MHz turbo workspace (upstream, per decode) | 128 KB | PSRAM |
 | Rule table, 128 cells x 160 B | 20 KB | PSRAM, allocated once at start |
 | Ring, 512 slots x 205 B | 103 KB | PSRAM, allocated once at start |
@@ -238,9 +238,11 @@ synth.c sib1.c nr.c`, a wrapper `.c` that `#include`s `nr_scan.c` to reach its s
 - Each `scan_run` or `nr_scan` step gets the next `scan_id`, except that all watch steps of one cycle share
   one id and one coverage record (ranges in chunks of 16). Observations precede their coverage.
 - Mapping from `struct cell`: `signal_cdb`/`snr_cdb` = dB x 100 rounded and clamped; `xtal_ppb` = `ppb` only
-  with a MIB (outside +-50000: 0 and no PRECISE); PRECISE = `xtal_ok`; a SIB1 with any MCC or MNC outside
-  0..999 (a first entry without MCC gives -1, `NMs/sib1.c:39-42`) is dropped as not decoded;
-  `sib_band` = `si.band` if below 64. NR `scs` 15 or 30, `kssb`, `coreset0`, `ss0`, `ssb` from `struct nr_cell`.
+  with a MIB (outside +-50000: 0 and no PRECISE); PRECISE = `xtal_ok`; a PLMN entry whose MCC or MNC is out of
+  range is left out, and the SIB1 is dropped as not decoded only if no entry is left (the parser does not
+  check the digits, `NMs/sib1.c:23-27`, so the transmitter controls them; a first entry without MCC gives -1,
+  `NMs/sib1.c:39-42`); `sib_band` = `si.band` if below 64. NR `scs` 15 or 30, `kssb`, `coreset0`, `ss0`,
+  `ssb` from `struct nr_cell`.
 - Watch list: every LTE frequency in the rule table (learned or not), from `cs_rules_cell_at`.
 - The engine gets 128 cells, `cs_plan_expected` as its plan, every observation and every coverage record.
   The ring gets 512 slots. Reporting rates are in section 4.2.
@@ -256,8 +258,13 @@ synth.c sib1.c nr.c`, a wrapper `.c` that `#include`s `nr_scan.c` to reach its s
   `xtal [set <ppb>|clear]`.
 - `no_tx.cmake`, run after the link like upstream's: fail on any `T/t/W/w` symbol starting `esp_sdr_dac_`,
   `esp_sdr_tx_`, `esp_wifi_init`, `esp_wifi_start`, `esp_wifi_80211_tx`, `esp_wifi_internal_tx`,
-  `esp_bt_controller_` or `esp_now_`. It takes `-DNM=` as a command list so it can be tested on the host with a
-  text fixture (`-DNM="cmake;-E;cat"`), both a clean and a failing one.
+  `esp_bt_controller_`, `esp_now_`, `esp_phy_wifi_tx`, `esp_phy_11ax_tx`, `esp_phy_ble_tx`, `esp_phy_bt_tx`,
+  `esp_phy_tx_` or `esp_phy_test_start_stop`. It takes `-DNM=` as a command list so it can be tested on the
+  host with a text fixture (`-DNM="cmake;-E;cat"`), both a clean and a failing one. The `esp_phy_` names are
+  ESP-IDF's RF-test calls, built in because `NM/components/modem/lte_netif/sdkconfig.lte:24` turns that API on
+  (names from
+  https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_phy/include/esp_phy_cert_test.h); whether
+  any of them is already in the image is unknown until it is linked.
 - Version 1 has no Wi-Fi build option at all.
 
 ### 6.5 collector
@@ -288,6 +295,9 @@ Keys file (keep it under `private/`): `{"nodes":[{"node_id":7,"name":"window","k
   on different keys by different nodes is shown on the incident. Operator states: open, explained, dismissed.
   A closed incident absorbs repeats and is reopened by a new cell, or by a reason, identity or listed network
   that this cell has not shown before, whatever the incident's other cells have shown.
+  The cell list and the evidence of an incident are bounded (200 by default), so a flood of transmitters can
+  push a cell out of both: the incident counts the events whose cell it does not list, says so, and links to a
+  paged view of all its events (kept as long as raw events, 30 days).
   Show incidents per node-week against the budget of one.
 - **Health:** a node is silent after 5 missed heartbeats; also show ring drops, events dropped, capture
   failures, free heap, rejected frames, a full rule table (heartbeat flag) and the last scan that did not
@@ -418,7 +428,7 @@ returned (without `UNUSUAL`) for the log.
 | 1 NEW_CELL | confirmed cell not in the baseline | 2 | level / 0 | new site or sector, small cell, replanning, distant cell in unusual propagation |
 | 2 NEW_PLMN | a PLMN of its SIB1 is on no learned cell | 2 | first such PLMN / 0 | network build-out, sharing, private or test network, first decode of a weak cell |
 | 3 NEW_TAC | TAC not learned for that PLMN | 2 | TAC / 0 | tracking area replanning |
-| 4 STRONG_NEW | new cell at least `strong_new_cdb` above the median of the learned cells of its RAT seen in the window: those within 100 MHz if 2 or more, else all of them, at least 2 | 2 | level / median | a nearby small or temporary cell |
+| 4 STRONG_NEW | new cell at least `strong_new_cdb` above the median of the learned cells of its RAT seen in the window: those within 100 MHz if 2 or more, else all of them; with fewer than 2 seen, the learned levels of all learned cells of its RAT; at least 2, same gain | 2 | level / median | a nearby small or temporary cell |
 | 5 IDENTITY_CHANGED | learned cell, other cell identity (PLMN or TAC changes add their own reasons) | 4 | new / old cell id | a farther cell with the same PCI now stronger, replanning |
 | 6 PLMN_CHANGED | learned cell, a PLMN added to its list, or its first one no longer listed | 4 | added (else new first) / old first PLMN | the same, network sharing, refarming |
 | 7 TAC_CHANGED | learned cell, its first PLMN still listed, other TAC | 4 | new / old TAC | tracking area replanning |
@@ -441,15 +451,27 @@ Relative frequency sign: `ppb` is the correction that nulls a cell and is comput
 Further behaviour:
 
 - A missing MIB or SIB1 never produces a change reason and never erases a stored value.
-- A learned cell that gets its first SIB1 after learning: if NEW_PLMN or NEW_TAC applies, report it after
-  `change_confirm`; otherwise store the identity.
+- A learned cell that gets its first SIB1 after learning: if NEW_PLMN, NEW_TAC or IDENTITY_REUSED applies,
+  report it after `change_confirm` and do not store it; otherwise store the identity. IDENTITY_REUSED alone
+  scores 3 and is only logged.
 - Common shift (median of latest minus learned level over learned cells seen in the window, at least 3) is
-  subtracted before LEVEL_JUMP and STRONG_NEW.
+  subtracted before LEVEL_JUMP and STRONG_NEW. A transmitter operator can move it: raising half or more of
+  the learned cells seen in the window (by copying them at higher power) moves the median up, and LEVEL_JUMP
+  and STRONG_NEW then stop firing. With 2 of 4 cells raised by 20 dB and another port count, nothing reaches
+  the report score (host test `driven_shift`). No rule closes this.
+- STRONG_NEW needs a reference: a RAT (at the present `rx_gain`) with fewer than 2 learned cells has none. A
+  new cell of it without SIB1 (every NR cell) then scores only NEW_CELL, 2, plus OUTSIDE_PLAN if that applies:
+  in plan it is logged and never reported, however strong. LTE levels are not used for NR: the two are
+  computed differently (`NMs/scan.c:131` from PSS power, `NMs/nr.c:224` from SSS correlation, code) and
+  whether they compare is not known.
 - Level baseline: running mean, moving only when the residual is under half the jump threshold, by
   `residual/32` clamped to +-50 cdB, and never more than 300 cdB from the level learned or accepted, so that
   a slow rise ends in LEVEL_JUMP. A different `rx_gain` restarts the cell's level statistics.
 - The PLMN list is compared as a set: order, and a dropped entry other than the first, do not count.
-- A pending cell that was never confirmed and is missed `short_lived_misses` times is dropped silently.
+- A pending cell that was never confirmed is dropped silently once it was missed `short_lived_misses` times
+  and not heard for `window_ms` (10 min), so that a transmitter that comes back within that is counted on and
+  confirmed. One that is off for longer than 10 min between appearances, each in a single scan, is never
+  reported.
 - Table (128 cells): learning fills at most 7/8 of it. With no free slot a new cell replaces, in this order, a
   pending cell that is gone, a learned cell unheard for 3 days, or the weakest pending cell if the newcomer is
   stronger (or as strong, against an unconfirmed one); otherwise it is refused. Refusals and removals of
@@ -458,8 +480,8 @@ Further behaviour:
 
 A score of 4 means two ordinary reasons or one identity change. What this gives for the hard cases:
 
-- A new, strong cell scores 4 with or without an identity, so a real new small cell close to the node is
-  reported once. That is intended: it is unusual there.
+- A new, strong cell scores 4 with or without an identity, provided its RAT has 2 learned cells to compare
+  with, so a real new small cell close to the node is reported once. That is intended: it is unusual there.
 - A new, weak cell without SIB1 (for example a one-port transmitter) scores 2 and is only logged.
 - A software base station with default settings (one port, no SIB1) on a real cell's PCI and frequency,
   and stronger, scores PORTS_CHANGED + LEVEL_JUMP = 4.
@@ -496,7 +518,7 @@ All weights and thresholds are assumed.
 |---|---|---|
 | G0 interfaces and host code | host tests pass with MSVC and GCC, Python tests pass, golden vectors match in both | fix before anything else |
 | G1 firmware links | CI build passes `radio_guard.ld` and `no_tx.cmake`; negative `no_tx` fixture fails | move buffers to PSRAM; if still no, reduce capacity |
-| G2 detection in simulation | over 20 evaluation seeds not used for tuning (1001-1020 until the first review, then 3001-3020): `strong_unknown`, `clone_identity`, `odd_tac` detected in at least 90 %, `drive_by` in at least 50 %; at most 1 false incident per node-week in the benign scenarios. `cautious_copy` is reported, not gated | change rules; do not go to hardware trials |
+| G2 detection in simulation | over 20 evaluation seeds not used for tuning (1001-1020 until the first review, 3001-3020 until the second, then 7001-7020): `strong_unknown`, `clone_identity`, `odd_tac` detected in at least 90 %, `drive_by` in at least 50 %; at most 1 false incident per node-week in the benign scenarios. `cautious_copy` is reported, not gated | change rules; do not go to hardware trials |
 | G3 board | `selftest` reports 0 wrong; after start largest internal free block at least 32 KB; 24 h without reset | find the cause |
 | G4 site has something to watch | at least 2 cells with a MIB heard at the node's position, and the known-strong one in at least 90 % of passes | move antenna or node; if none, the device is not useful there |
 | G5 measurements | level: 99th percentile of a stable cell's deviation from its median below 8 dB over 72 h (else raise the jump threshold above it); watch cycle at most 60 s | change thresholds or plan |

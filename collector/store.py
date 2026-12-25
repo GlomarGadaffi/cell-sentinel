@@ -35,6 +35,7 @@ MAX_IDENTITIES = 16          # per cell of an incident; the latest are kept
 HAS_MIB, HAS_SIB1 = 0x0001, 0x0002
 STATES = ("open", "explained", "dismissed")
 QUERY_LIMIT = 2000
+EVENT_PAGE = 200             # events on one page of an incident
 MAX_BATCHES = 1000           # bound on one expire() call, per table
 FULL_RETRIES = 4
 MAX_UPTIME_MS = 2 ** 53
@@ -83,8 +84,9 @@ CREATE TABLE IF NOT EXISTS node_hours(node_id INTEGER, hour INTEGER, PRIMARY KEY
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id INTEGER, {_EVENT_SQL});
 CREATE INDEX IF NOT EXISTS events_recv ON events(recv_ms);
 CREATE INDEX IF NOT EXISTS events_node ON events(node_id, boot_id, uptime_ms);
+CREATE INDEX IF NOT EXISTS events_incident ON events(incident_id);
 CREATE TABLE IF NOT EXISTS incidents(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, state TEXT,
-    first_ms INTEGER, last_ms INTEGER, mask INTEGER, max_score INTEGER, nevents INTEGER);
+    first_ms INTEGER, last_ms INTEGER, mask INTEGER, max_score INTEGER, nevents INTEGER, unlisted INTEGER);
 CREATE TABLE IF NOT EXISTS incident_cells(incident_id INTEGER, rat INTEGER, pci INTEGER, freq_khz INTEGER,
     mask INTEGER, identities TEXT);
 CREATE INDEX IF NOT EXISTS incident_cells_key ON incident_cells(rat, pci);
@@ -100,7 +102,7 @@ CREATE INDEX IF NOT EXISTS evidence_node ON evidence(node_id, boot_id, uptime_ms
 # Columns added after the first schema: a database from before gets them.
 _ADDED_COLUMNS = (("nodes", "partial_ms", "INTEGER"), ("nodes", "partial_flags", "INTEGER"),
                   ("cells", "plmns", "TEXT"), ("incident_cells", "mask", "INTEGER"),
-                  ("incident_cells", "identities", "TEXT"))
+                  ("incident_cells", "identities", "TEXT"), ("incidents", "unlisted", "INTEGER"))
 _TABLES = ("nodes", "records", "cells", "hourly", "node_hours", "events", "incidents", "evidence")
 
 
@@ -304,7 +306,7 @@ class Store:
     def _new_incident(self, kind, row):
         incident = self._insert("incidents", {
             "kind": kind, "state": "open", "first_ms": row["t_ms"], "last_ms": row["t_ms"], "mask": 0,
-            "max_score": 0, "nevents": 0})
+            "max_score": 0, "nevents": 0, "unlisted": 0})
         count = self._one("SELECT COUNT(*) AS n FROM incidents")["n"]
         excess = count - self.limits.max_incidents
         if excess > 0:  # closed incidents go first, then the oldest open ones
@@ -334,7 +336,8 @@ class Store:
             "UPDATE incidents SET state=?, first_ms=MIN(first_ms, ?), last_ms=MAX(last_ms, ?), mask=?, "
             "max_score=MAX(max_score, ?), nevents=nevents+1 WHERE id=?",
             (state, row["t_ms"], row["t_ms"], inc["mask"] | row["mask"], row["score"], incident))
-        self._add_members(incident, row)
+        if not self._add_members(incident, row):
+            self._db.execute("UPDATE incidents SET unlisted=COALESCE(unlisted, 0)+1 WHERE id=?", (incident,))
         self._db.execute("UPDATE events SET incident_id=? WHERE id=?", (incident, row["id"]))
         copy = {"incident_id": incident, "event_id": row["id"]}
         copy.update((c, row[c]) for c in _EVENT_COLUMNS)
@@ -346,6 +349,8 @@ class Store:
                              "ORDER BY id LIMIT 1 OFFSET ?)", (incident, half))
 
     def _add_members(self, incident, row):
+        """List the event's cell and node on the incident. False if the cell list is full and lacks the cell."""
+        listed = True
         cells = self._all("SELECT rowid AS rid, * FROM incident_cells WHERE incident_id=?", (incident,))
         mine = next((c for c in cells if _same_cell(row, c)), None)
         if mine is not None:
@@ -357,7 +362,10 @@ class Store:
             self._insert("incident_cells", {"incident_id": incident, "rat": row["rat"], "pci": row["pci"],
                                             "freq_khz": row["freq_khz"], "mask": row["mask"],
                                             "identities": json.dumps(_identities(row))})
+        else:
+            listed = False
         self._db.execute("INSERT OR IGNORE INTO incident_nodes VALUES(?, ?)", (incident, row["node_id"]))
+        return listed
 
     def _shrink(self, incident, moved):
         """Recompute an incident after evidence was moved out of it."""
@@ -448,7 +456,7 @@ class Store:
         nodes = self._all("SELECT node_id FROM incident_nodes WHERE incident_id=? ORDER BY node_id",
                           (inc["id"],))
         first = cells[0] if cells else {"rat": 0, "pci": 0, "freq_khz": 0}
-        return dict(inc, reason_mask=inc["mask"], cells=cells, ncells=len(cells),
+        return dict(inc, reason_mask=inc["mask"], cells=cells, ncells=len(cells), unlisted=inc["unlisted"] or 0,
                     nodes=[n["node_id"] for n in nodes], **first)
 
     def incidents(self):
@@ -467,7 +475,32 @@ class Store:
             out["evidence"] = self._all("SELECT * FROM evidence WHERE incident_id=? ORDER BY t_ms, id",
                                         (incident,))
             out["identity_elsewhere"] = self._elsewhere(out["evidence"])
+            out["unlisted_cells"] = self._unlisted_cells(incident) if out["unlisted"] else 0
             return out
+
+    def _unlisted_cells(self, incident):
+        """How many cells of the incident's stored events are not on its list. Events expire; the event count in
+        "unlisted" does not."""
+        rows = self._all("SELECT DISTINCT rat, pci, freq_khz FROM events e WHERE e.incident_id=? AND NOT EXISTS("
+                         "SELECT 1 FROM incident_cells c WHERE c.incident_id=e.incident_id AND c.rat=e.rat AND "
+                         "c.pci=e.pci AND ABS(c.freq_khz - e.freq_khz) <= ?) ORDER BY rat, pci, freq_khz",
+                         (incident, SAME_CELL_KHZ))
+        count, last = 0, None
+        for r in rows:
+            if last is None or not _same_cell(r, last):
+                count, last = count + 1, r
+        return count
+
+    def incident_events(self, incident, page, size=EVENT_PAGE):
+        """(one page of the incident's stored events, oldest first; how many there are). Pages count from 1. This
+        is the whole incident, unlike the cell list and the evidence, for as long as raw events are kept."""
+        with self._lock:
+            if self._one("SELECT id FROM incidents WHERE id=?", (incident,)) is None:
+                return [], 0
+            total = self._one("SELECT COUNT(*) AS n FROM events WHERE incident_id=?", (incident,))["n"]
+            rows = self._all("SELECT * FROM events WHERE incident_id=? ORDER BY id LIMIT ? OFFSET ?",
+                             (incident, size, (page - 1) * size))
+            return rows, total
 
     def _elsewhere(self, evidence):
         """The same (PLMN, cell identity) heard by another node on another (rat, PCI, frequency)."""

@@ -196,7 +196,8 @@ class Figures(unittest.TestCase):
                  "on_ms": 1000, "off_ms": 9000, "audible_nodes": []}
 
         def result(scenario, seed, changes, unusual):
-            return {"scenario": scenario, "seed": seed, "node_weeks": 1.0, "observations": 1, "events": 0,
+            return {"scenario": scenario, "seed": seed, "nodes": [1], "node_weeks": 1.0, "observations": 1,
+                    "events": 0,
                     "changes": [dict(c, audible_nodes=[1], detected=True, delay_ms=1, reasons=[1])
                                 for c in changes],
                     "truth_changes": changes, "duration_ms": 10 ** 9, "incidents": [],
@@ -212,6 +213,25 @@ class Figures(unittest.TestCase):
             result("odd_tac", 1, [rogue], []), result("odd_tac", 2, [rogue], [])])["scenarios"]["odd_tac"]
         self.assertEqual((table["control_compared"], table["control_matches"]), (2, 0))
         self.assertEqual(table["control_any_cell_matches"], 1)
+
+    def test_false_incidents_are_also_counted_per_node(self):
+        def result(seed, per_incident_nodes):
+            return {"scenario": "outage", "seed": seed, "nodes": [1, 2, 3], "node_weeks": 3.0, "observations": 1,
+                    "events": 0, "changes": [], "truth_changes": [], "duration_ms": 1,
+                    "incidents": [{"class": "false", "many": False, "nodes": n, "first_reasons": [1],
+                                   "first_cell_heard_while_learning": False} for n in per_incident_nodes]
+                    + [{"class": "benign", "many": False, "nodes": [1], "first_reasons": [1],
+                        "first_cell_heard_while_learning": False}],
+                    "counts": {"false": len(per_incident_nodes), "benign": 1, "rogue": 0},
+                    "sim_score_counts": {"false": len(per_incident_nodes), "benign": 1, "rogue": 0}, "unusual": []}
+
+        table = e2e.aggregate([result(1, [[1], [1], [1], [1, 2]]), result(2, [[1]])])
+        for row in (table["scenarios"]["outage"], table["benign_pooled"]):
+            # five of the incidents include node 1, in two node-weeks of node 1; four of them in one week
+            self.assertEqual(row["false_on_target_node"], 5)
+            self.assertAlmostEqual(row["false_on_target_node_per_node_week"], 2.5)
+            self.assertEqual(row["false_worst_node_week"], 4.0)
+            self.assertAlmostEqual(row["false_per_node_week"], 5 / 6)
 
     def test_seed_lists(self):
         self.assertEqual(e2e.parse_seeds("1-3,7"), [1, 2, 3, 7])

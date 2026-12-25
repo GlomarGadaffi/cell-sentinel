@@ -41,7 +41,10 @@ one captured or queued old frame restores the old replay state.
 - A closed incident absorbs repeat events. A cell it has not seen reopens it, and so does a reason, identity
   or listed network that this cell has not shown before.
 - A "many cells changed" incident takes the node's events out of the single-cell incidents they were in.
-- An incident keeps at most 200 events: the first 100 and the latest 100.
+- An incident keeps at most 200 events as evidence, the first 100 and the latest 100, and lists at most 200
+  cells. When events come from further cells the incident says how many, and `/incident/N/events` pages
+  through every event of the incident for as long as raw events are kept (30 days). After that only the
+  evidence and the count remain, so a cell buried under a flood of decoys can be lost then.
 - Times are estimated as the smallest (receive time - node uptime) seen in a boot, plus uptime. If the
   collector's clock is stepped forwards during a boot, times stay behind until the node restarts.
 

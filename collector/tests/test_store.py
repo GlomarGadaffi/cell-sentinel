@@ -209,6 +209,47 @@ class Reopening(Base):
         self.assertEqual(self.state(), "open")
 
 
+class Flood(Base):
+    """Decoys must not be able to push a cell out of every view of an incident."""
+    limits = Limits(max_evidence=6)
+
+    def flood(self):
+        for i in range(8):                       # six are listed, two are not
+            self.ev(at=i * 1000, pci=10 + i, cell_id=1000 + i)
+        self.ev(at=8000, pci=300, freq=2_150_000, cell_id=424242)
+        for i in range(12):
+            self.ev(at=9000 + i * 1000, pci=30 + i, cell_id=2000 + i)
+        [inc] = self.incidents()
+        return inc
+
+    def test_cells_that_are_not_listed_are_counted(self):
+        inc = self.flood()
+        self.assertEqual((inc["kind"], inc["ncells"], inc["nevents"]), ("many", 6, 21))
+        self.assertEqual(inc["unlisted"], 15)            # one event each from the 7th cell on
+        full = self.store.incident(inc["id"])
+        self.assertEqual(full["unlisted_cells"], 15)
+        self.assertNotIn(424242, [e["cell_id"] for e in full["evidence"]])
+
+    def test_every_event_of_an_incident_can_be_paged_through(self):
+        inc = self.flood()
+        seen = []
+        for page in range(1, 5):
+            rows, total = self.store.incident_events(inc["id"], page, size=6)
+            self.assertEqual(total, 21)
+            seen += rows
+        self.assertEqual(len(seen), 21)
+        self.assertEqual([e["cell_id"] for e in seen][8], 424242)      # oldest first
+        self.assertEqual(self.store.incident_events(inc["id"], 5, size=6), ([], 21))
+        self.assertEqual(self.store.incident_events(inc["id"] + 1, 1, size=6), ([], 0))
+
+    def test_a_listed_cell_that_repeats_is_not_counted(self):
+        for i in range(3):
+            self.ev(at=i * 1000)
+        [inc] = self.incidents()
+        self.assertEqual(inc["unlisted"], 0)
+        self.assertEqual(self.store.incident(inc["id"])["unlisted_cells"], 0)
+
+
 class OldDatabase(unittest.TestCase):
     def test_a_database_without_the_new_columns_is_upgraded(self):
         path = temp_dir(self) / "old.db"

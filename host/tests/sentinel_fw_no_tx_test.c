@@ -19,6 +19,10 @@ static int failures;
     "42000100 T esp_sdr_rx_capture_at\n"            \
     "42000200 t esp_sdr_init\n"                     \
     "42000300 T force_txon_mode\n"                  \
+    "42000310 T esp_phy_init\n"                     \
+    "42000320 T esp_phy_enable\n"                   \
+    "42000330 T esp_phy_wifi_rx\n"                  \
+    "42000340 T esp_phy_ble_rx\n"                   \
     "         U esp_now_send\n"                     \
     "3fc90000 b esp_wifi_init_flag\n"
 
@@ -47,6 +51,9 @@ int main(void)
         "esp_sdr_dac_play",   "esp_sdr_tx_loop_buf",  "esp_sdr_tx_set_gain.constprop.0", "esp_wifi_init",
         "esp_wifi_start",     "esp_wifi_80211_tx",    "esp_wifi_internal_tx",            "esp_bt_controller_init",
         "esp_now_send",
+        /* ESP-IDF's RF-test transmit calls (esp_phy_cert_test.h, v6.1.1); librftest is linked here */
+        "esp_phy_wifi_tx",    "esp_phy_wifi_tx_tone", "esp_phy_ble_tx",                  "esp_phy_bt_tx_tone",
+        "esp_phy_tx_contin_en", "esp_phy_test_start_stop", "esp_phy_11ax_tx_set",
     };
     static const char types[] = "TtWw";
     char list[1024];

@@ -11,7 +11,7 @@ from collector import __main__ as cli
 from collector.health import Counters
 from collector.keys import NodeKey
 from collector.record import cr
-from collector.store import Store
+from collector.store import Limits, Store
 from collector.web import WebServer
 
 from .support import (GOLDEN_COVERAGE, KEY, Clock, event, frame, header, heartbeat, observation, plmn,
@@ -144,6 +144,37 @@ class WhatTheNodeCouldNotDo(Base):
         _, _, text = self.request("GET", "/nodes")
         self.assertIn("did not look everywhere", text)
         self.assertIn("scanner&#x27;s cell table filled", text)
+
+
+class CellsLeftOut(Base):
+    def flood(self):
+        self.store.limits = Limits(max_evidence=6)
+        for i in range(250):
+            hdr = header(4, seq=10 + i, uptime=2000 + i)
+            body = event(pci=i, cell_id=424242 if i == 220 else 1000 + i, net=plmn(999, 99))
+            self.store.ingest(hdr, body, frame(hdr, body))
+        return max(i["id"] for i in self.store.incidents() if i["kind"] == "many")
+
+    def test_the_incident_says_what_it_does_not_list_and_links_to_all_events(self):
+        incident = self.flood()
+        _, _, text = self.request("GET", f"/incident/{incident}")
+        self.assertIn(f'href="/incident/{incident}/events"', text)
+        self.assertIn("further cells", text)
+        self.assertNotIn("424242", text)
+        status, headers, first = self.request("GET", f"/incident/{incident}/events")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Security-Policy"], CSP)
+        self.assertNotIn("424242", first)
+        self.assertIn(f'href="/incident/{incident}/events?page=2"', first)
+        status, _, second = self.request("GET", f"/incident/{incident}/events?page=2")
+        self.assertEqual(status, 200)
+        self.assertIn("424242", second)
+
+    def test_a_page_that_does_not_exist(self):
+        for path in (f"/incident/{self.incident}/events?page=2", f"/incident/{self.incident}/events?page=x",
+                     f"/incident/{self.incident}/events?page=0", "/incident/999/events"):
+            self.assertEqual(self.request("GET", path)[0], 404, path)
+        self.assertEqual(self.request("GET", f"/incident/{self.incident}/events")[0], 200)
 
 
 class Changes(Base):

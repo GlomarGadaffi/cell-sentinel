@@ -308,7 +308,9 @@ static bool coverage_valid(const cs_coverage_t *c)
 
 /* ---- anchors: what the other learned cells say --------------------------------------------------- */
 
+/* Every kind but PICK_LEVEL_STORED takes only cells heard within the window. */
 typedef enum {
+    PICK_LEVEL_STORED, /* learned level, same rat and gain, however long ago it was heard */
     PICK_LEVEL_ALL,  /* learned level, same rat and gain */
     PICK_LEVEL_NEAR, /* the same, within NEAR_KHZ */
     PICK_SHIFT,      /* latest minus learned level, same gain */
@@ -324,7 +326,8 @@ typedef struct {
 
 static bool pick(const engine_t *e, const cell_t *c, const query_t *q, int32_t *value)
 {
-    if ((c->flags & F_LEARNED) == 0u || (c->flags & F_SEEN) == 0u || e->clock_ms - c->seen_ms > e->cfg.window_ms) {
+    if ((c->flags & F_LEARNED) == 0u ||
+        (q->kind != PICK_LEVEL_STORED && ((c->flags & F_SEEN) == 0u || e->clock_ms - c->seen_ms > e->cfg.window_ms))) {
         return false;
     }
     switch (q->kind) {
@@ -339,6 +342,7 @@ static bool pick(const engine_t *e, const cell_t *c, const query_t *q, int32_t *
             return false;
         }
         break;
+    case PICK_LEVEL_STORED:
     case PICK_LEVEL_ALL:
     default:
         break;
@@ -865,6 +869,10 @@ static void strong_new_reason(const engine_t *e, const cell_t *c, int32_t shift,
         q.kind = PICK_LEVEL_ALL;
         n = median_of(e, &q, STRONG_MIN_CELLS, &median);
     }
+    if (n < STRONG_MIN_CELLS) { /* the others are unheard, perhaps jammed: that must not remove the reference */
+        q.kind = PICK_LEVEL_STORED;
+        n = median_of(e, &q, STRONG_MIN_CELLS, &median);
+    }
     if (n >= STRONG_MIN_CELLS && (int32_t)c->last_level - shift - median >= e->cfg.strong_new_cdb) {
         add_reason(rs, CS_RSN_STRONG_NEW, 2, c->last_level, median);
     }
@@ -945,9 +953,10 @@ static void track_identity(const engine_t *e, cell_t *c, const cs_obs_t *o, bool
     if ((c->flags & F_BASE_ID) != 0u) {
         differs = !ident_matches(&c->base, &id);
     } else {
-        /* First SIB1 of a learned cell: only a PLMN or TAC no learned cell has is worth reporting. */
+        /* First SIB1 of a learned cell: worth reporting are a PLMN or TAC no learned cell has, and a cell
+         * identity another learned cell has. */
         const known_t k = look_up(e, &id, o->freq_khz);
-        differs = k.unknown != 0u || !k.tac;
+        differs = k.unknown != 0u || !k.tac || reused_by(e, c, &id) != NULL;
         if (!differs) {
             c->base = id;
             c->flags |= F_BASE_ID;
@@ -1410,7 +1419,10 @@ cs_status_t cs_rules_cover(cs_rules_t *r, const cs_coverage_t *cov, uint64_t now
         } else if ((c->flags & F_LEARNED) != 0u) {
             check_absent(e, c, cov->scan_id, &out);
             i++;
-        } else if (c->misses >= e->cfg.short_lived_misses) {
+        } else if (c->misses >= e->cfg.short_lived_misses &&
+                   (confirmed(e, c) || e->clock_ms - c->seen_ms >= e->cfg.window_ms)) {
+            /* An unconfirmed cell is kept for the window as well, or one that transmits now and then would be
+             * forgotten each time before it was confirmed. */
             end_short_lived(e, c, cov->scan_id, &out);
             remove_cell(e, i);
         } else {

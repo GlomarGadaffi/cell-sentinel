@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import reasons
 from .health import REJECTIONS
 from .ingest import on_lan
-from .store import QUERY_LIMIT, STATES, UNUSUAL
+from .store import EVENT_PAGE, QUERY_LIMIT, STATES, UNUSUAL
 
 CSP = "default-src 'none'; style-src 'self'; form-action 'self'"
 MAX_BODY = 4096
@@ -30,6 +30,8 @@ MAX_CONNECTIONS = 16
 TABLE_FULL = 0x08            # CS_HB_TABLE_FULL
 COV_TABLE_FULL = 0x02        # CS_COV_TABLE_FULL
 _INCIDENT_PATH = re.compile(r"/incident/([0-9]{1,12})")
+_EVENTS_PATH = re.compile(r"/incident/([0-9]{1,12})/events")
+_PAGE_QUERY = re.compile(r"(?:page=([1-9][0-9]{0,8}))?")
 
 CSS = """:root { color-scheme: light dark; --line: #8a8a8a; }
 body { font: 1rem/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 80rem; padding: 0 1rem 2rem; }
@@ -127,6 +129,8 @@ class Pages:
             cells = "<br>".join(_cell(c) for c in i["cells"][:8])
             if i["ncells"] > 8:
                 cells += f"<br>and {i['ncells'] - 8} more"
+            if i["unlisted"]:
+                cells += "<br>and further cells that are not listed"
             kind = "Many cells changed" if i["kind"] == "many" else "Unusual cell"
             rows.append((f'<a href="/incident/{i["id"]}">Incident {i["id"]}</a>', esc(i["state"]), kind, cells,
                          self._nodes(i["nodes"]), _reason_names(i["mask"]), when(i["first_ms"]),
@@ -226,6 +230,30 @@ class Pages:
                      ("Firmware", esc(hb["fw_build"]))]
         return table(caption, ("Item", "Value"), rows)
 
+    def _event_table(self, caption, events):
+        rows = [(when(e["t_ms"]), self.node(e["node_id"]), _cell(e),
+                 esc(reasons.plmn_text(e["mcc"], e["mnc"], e["mnc_digits"])),
+                 esc(e["tac"] if e["mnc_digits"] else "not read"),
+                 esc(e["cell_id"] if e["mnc_digits"] else "not read"), esc(reasons.level(e["signal_cdb"])),
+                 esc(e["score"])) for e in events]
+        return table(caption, ("Time", "Node", "Cell", "PLMN", "TAC", "Cell ID", "Level", "Score"), rows,
+                     "No stored events.")
+
+    def incident_events(self, incident_id, page):
+        events, total = self.store.incident_events(incident_id, page)
+        pages = max(1, -(-total // EVENT_PAGE))
+        if page > pages or self.store.incident(incident_id) is None:
+            return None
+        base = f"/incident/{int(incident_id)}"
+        links = [f'<a href="{base}">Back to the incident</a>']
+        if page > 1:
+            links.append(f'<a href="{base}/events?page={page - 1}">Earlier events</a>')
+        if page < pages:
+            links.append(f'<a href="{base}/events?page={page + 1}">Later events</a>')
+        body = (f"<p>{esc(total)} stored events, oldest first. Page {page} of {pages}.</p>"
+                f"<p>{' '.join(links)}</p>" + self._event_table("Events of this incident", events))
+        return layout(f"Incident {int(incident_id)}: all events", body)
+
     def incident(self, incident_id):
         inc = self.store.incident(incident_id)
         if inc is None:
@@ -237,6 +265,15 @@ class Pages:
             parts.append("<p>Five or more different cells from one node within 10 minutes are shown as one "
                          "incident. Ordinary causes: the node or its antenna was moved, something now blocks "
                          "it, weather, or a network change covering several cells.</p>")
+        every = f'<a href="/incident/{int(inc["id"])}/events">All events of this incident</a>'
+        if inc["unlisted"]:
+            parts.append(f"<p><strong>Not everything is shown here.</strong> The cell list holds "
+                         f"{esc(inc['ncells'])} cells. {esc(inc['unlisted'])} events came from further cells "
+                         f"({esc(inc['unlisted_cells'])} among the events still stored), which are not listed and "
+                         f"may be missing from the reasons and the evidence below. {every}, page by page, for as "
+                         "long as raw events are kept.</p>")
+        else:
+            parts.append(f"<p>{every}.</p>")
         parts.append("<h2>Why this is unusual</h2>")
         latest, codes, named = {}, set(), 0
         for e in inc["evidence"]:  # oldest first, so the latest value per (reason, node, cell) stays
@@ -264,14 +301,7 @@ class Pages:
                          "on a different PCI or frequency.</p>" +
                          table("Same PLMN and cell ID elsewhere",
                                ("Node", "Cell", "PLMN", "Cell ID", "Last seen"), rows))
-        rows = [(when(e["t_ms"]), self.node(e["node_id"]), _cell(e),
-                 esc(reasons.plmn_text(e["mcc"], e["mnc"], e["mnc_digits"])),
-                 esc(e["tac"] if e["mnc_digits"] else "not read"),
-                 esc(e["cell_id"] if e["mnc_digits"] else "not read"), esc(reasons.level(e["signal_cdb"])),
-                 esc(e["score"])) for e in inc["evidence"]]
-        parts.append("<h2>Evidence</h2>" + table(
-            "Events kept with this incident",
-            ("Time", "Node", "Cell", "PLMN", "TAC", "Cell ID", "Level", "Score"), rows))
+        parts.append("<h2>Evidence</h2>" + self._event_table("Events kept with this incident", inc["evidence"]))
         options = "".join(f'<option value="{s}"{" selected" if s == inc["state"] else ""}>{s}</option>'
                           for s in STATES)
         action = f"/incident/{int(inc['id'])}"
@@ -323,7 +353,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self.send_error(403)
             return
-        path = self.path.split("?", 1)[0]
+        path, _, query = self.path.partition("?")
         pages = self.server.pages
         try:
             if path == "/style.css":
@@ -332,7 +362,10 @@ class _Handler(BaseHTTPRequestHandler):
             match = _INCIDENT_PATH.fullmatch(path)
             build = {"/": pages.overview, "/timeline": pages.timeline, "/cells": pages.cells,
                      "/nodes": pages.nodes}.get(path)
+            events, number = _EVENTS_PATH.fullmatch(path), _PAGE_QUERY.fullmatch(query)
             body = build() if build else pages.incident(int(match.group(1))) if match else None
+            if events and number:
+                body = pages.incident_events(int(events.group(1)), int(number.group(1) or 1))
         except sqlite3.Error:
             self.send_error(503)
             return

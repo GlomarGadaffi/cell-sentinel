@@ -93,12 +93,35 @@ static void test_map_lte(void)
     c.plmn[0].mnc = 100; /* two digits cannot be 100 */
     CHECK(sf_obs_from_lte(&c, 5, 40, &o) == CS_OK);
     CHECK((o.flags & CS_OBS_HAS_SIB1) == 0);
+
+    /* A transmitter controls the digits (sib1.c digits() takes any nibble), so one bad entry must not take the
+     * cell identity, TAC and good networks with it. MNC nibbles F,F read as 165. */
     c = full_cell();
     c.nplmn = 2;
-    c.plmn[1].mcc = 1000;
+    c.plmn[1].mcc = 1;
+    c.plmn[1].mnc = 165;
     c.plmn[1].mnc_digits = 2;
     CHECK(sf_obs_from_lte(&c, 5, 40, &o) == CS_OK);
-    CHECK((o.flags & CS_OBS_HAS_SIB1) == 0);
+    CHECK((o.flags & CS_OBS_HAS_SIB1) != 0 && o.tac == 4321 && o.cell_id == 26113 && o.nplmn == 1);
+    CHECK(o.plmn[0].mcc == 1 && o.plmn[0].mnc == 1 && o.plmn[1].mcc == 0 && o.plmn[1].mnc_digits == 0);
+
+    /* bad first and middle entries: the good ones keep their order */
+    c = full_cell();
+    c.nplmn = 4;
+    c.plmn[0].mcc = 1000;
+    c.plmn[1].mcc = 999;
+    c.plmn[1].mnc = 99;
+    c.plmn[1].mnc_digits = 2;
+    c.plmn[2].mcc = 1;
+    c.plmn[2].mnc = 1000;
+    c.plmn[2].mnc_digits = 3;
+    c.plmn[3].mcc = 1;
+    c.plmn[3].mnc = 2;
+    c.plmn[3].mnc_digits = 2;
+    CHECK(sf_obs_from_lte(&c, 5, 40, &o) == CS_OK);
+    CHECK((o.flags & CS_OBS_HAS_SIB1) != 0 && o.nplmn == 2 && o.cell_id == 26113);
+    CHECK(o.plmn[0].mcc == 999 && o.plmn[0].mnc == 99 && o.plmn[1].mcc == 1 && o.plmn[1].mnc == 2);
+    CHECK(o.plmn[2].mcc == 0 && o.plmn[2].mnc_digits == 0);
 
     c = full_cell();
     c.ppb = 60000; /* outside +-50000: neither value nor PRECISE */

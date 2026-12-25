@@ -29,7 +29,7 @@ from collector.health import Counters
 from collector.ingest import IngestServer
 from collector.keys import NodeKey
 from collector.store import Limits, Store
-from sim import run, score
+from sim import run, scenarios, score
 from sim.scenarios import SCENARIOS
 
 BASE_MS = 1_700_000_000_000         # the collector's wall clock at node uptime 0 (arbitrary)
@@ -156,7 +156,7 @@ def run_one(job):
     report = score.make_report(truth, events)
     ours = {k: sum(1 for i in classed if i["class"] == k) for k in ("false", "benign", "rogue")}
     theirs = {k: report[f"{k}_incidents"] for k in ours}
-    return {"scenario": scenario, "seed": seed, "node_weeks": report["node_weeks_monitored"],
+    return {"scenario": scenario, "seed": seed, "nodes": truth["nodes"], "node_weeks": report["node_weeks_monitored"],
             "observations": observations, "events": len(events),
             "events_unusual": report["events_unusual"], "changes": report["changes"],
             "truth_changes": truth["changes"], "duration_ms": truth["duration_ms"],
@@ -166,6 +166,21 @@ def run_one(job):
 
 def _rate(count, weeks):
     return count / weeks if weeks else 0.0
+
+
+def _by_node(runs):
+    """False incidents by the node that has them, since a change usually acts on one node only (the average over
+    all nodes hides that). An incident of several nodes counts for each. One node of one run watches for its share
+    of the run's node-weeks."""
+    counts = [(r, node, sum(1 for i in r["incidents"] if i["class"] == "false" and node in i["nodes"]))
+              for r in runs for node in r["nodes"]]
+    target = [(r, n) for r, node, n in counts if node == scenarios.TARGET_NODE]
+    total = sum(n for _, n in target)
+    return {"false_on_target_node": total,
+            "false_on_target_node_per_node_week": _rate(total, sum(r["node_weeks"] / len(r["nodes"])
+                                                                  for r, _ in target)),
+            "false_worst_node_week": max((_rate(n, r["node_weeks"] / len(r["nodes"])) for r, _, n in counts),
+                                         default=0.0)}
 
 
 def aggregate(results):
@@ -187,6 +202,7 @@ def aggregate(results):
         for k in ("false", "benign"):
             row[f"{k}_per_node_week"] = _rate(row["incidents"][k], weeks)
         per_run = [_rate(r["counts"]["false"], r["node_weeks"]) for r in runs]
+        row.update(_by_node(runs))
         row["false_per_node_week_worst_seed"] = max(per_run)
         row["seeds_above_1_false_per_node_week"] = sum(1 for x in per_run if x > 1.0)
         changes = [(r, c) for r in runs for c in r["changes"]]
@@ -238,6 +254,7 @@ def aggregate(results):
             causes[key] = causes.get(key, 0) + 1
         pooled = {"runs": len(benign), "node_weeks": weeks, "false": len(false),
                   "false_per_node_week": _rate(len(false), weeks),
+                  **_by_node(benign),
                   "benign": sum(r["counts"]["benign"] for r in benign),
                   "benign_per_node_week": _rate(sum(r["counts"]["benign"] for r in benign), weeks),
                   "false_many": sum(1 for i in false if i["many"]),

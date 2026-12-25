@@ -48,19 +48,26 @@ static bool nprb_ok(int32_t n)
     return n == 6 || n == 15 || n == 25 || n == 50 || n == 75 || n == 100;
 }
 
+/* sib1.c's digits() takes any nibble, so the transmitter decides whether an entry is in range. */
+static bool plmn_ok(const sf_lte_cell_t *in, int32_t i)
+{
+    const int32_t digits = in->plmn[i].mnc_digits;
+    return in_range(in->plmn[i].mcc, 0, 999) && in_range(digits, 2, 3) &&
+           in_range(in->plmn[i].mnc, 0, digits == 2 ? 99 : 999);
+}
+
+/* A SIB1 counts with at least one good PLMN entry: a record with HAS_SIB1 cannot carry none. */
 static bool sib1_ok(const sf_lte_cell_t *in)
 {
     if (!in->sib1 || !in_range(in->nplmn, 1, SF_CELL_PLMN_MAX) || in->tac > 0xFFFFu || in->cell_id > CS_CELL_ID_MAX) {
         return false;
     }
     for (int32_t i = 0; i < in->nplmn; i++) {
-        const int32_t digits = in->plmn[i].mnc_digits;
-        if (!in_range(in->plmn[i].mcc, 0, 999) || !in_range(digits, 2, 3) ||
-            !in_range(in->plmn[i].mnc, 0, digits == 2 ? 99 : 999)) {
-            return false;
+        if (plmn_ok(in, i)) {
+            return true;
         }
     }
-    return true;
+    return false;
 }
 
 static void sib1_fields(const sf_lte_cell_t *in, cs_obs_t *out)
@@ -72,11 +79,13 @@ static void sib1_fields(const sf_lte_cell_t *in, cs_obs_t *out)
     out->sib_band = in_range(in->band, 0, 63) ? (uint8_t)in->band : 0u;
     out->tac = (uint16_t)in->tac;
     out->cell_id = in->cell_id;
-    out->nplmn = (uint8_t)in->nplmn;
-    for (int32_t i = 0; i < in->nplmn; i++) {
-        out->plmn[i].mcc = (uint16_t)in->plmn[i].mcc;
-        out->plmn[i].mnc = (uint16_t)in->plmn[i].mnc;
-        out->plmn[i].mnc_digits = (uint8_t)in->plmn[i].mnc_digits;
+    for (int32_t i = 0; i < in->nplmn; i++) { /* the good entries, in order */
+        if (plmn_ok(in, i)) {
+            out->plmn[out->nplmn].mcc = (uint16_t)in->plmn[i].mcc;
+            out->plmn[out->nplmn].mnc = (uint16_t)in->plmn[i].mnc;
+            out->plmn[out->nplmn].mnc_digits = (uint8_t)in->plmn[i].mnc_digits;
+            out->nplmn++;
+        }
     }
 }
 

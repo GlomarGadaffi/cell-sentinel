@@ -46,10 +46,12 @@ typedef struct {
                                     * among its last 8 for broadcast values, consecutive for level and frequency */
     uint8_t absent_misses;         /* covering scans in a row without it before ABSENT */
     uint8_t absent_presence_pct;   /* learned presence needed before ABSENT, 0..100 */
-    uint8_t short_lived_misses;    /* covering scans in a row without a new cell before it is retired */
+    uint8_t short_lived_misses;    /* covering scans in a row without a new cell before it is retired; one not
+                                    * yet confirmed is also kept until window_ms after it was last heard */
     bool freq_check;               /* CS_RSN_FREQ_OFFSET enabled; off until measured on hardware */
     int32_t freq_threshold_ppb;
-    uint32_t window_ms;            /* how recent a sighting must be to serve as a level or frequency anchor */
+    uint32_t window_ms;            /* how recent a sighting must be to serve as a level or frequency anchor
+                                    * (STRONG_NEW falls back to stored levels); also see short_lived_misses */
     uint32_t cooldown_ms;          /* per cell: repeat an event only for a new reason or after this */
     uint8_t nplan;                 /* 0: CS_RSN_OUTSIDE_PLAN disabled */
     cs_range_t plan[CS_RULES_PLAN_MAX]; /* expected downlink frequencies */

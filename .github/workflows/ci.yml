@@ -1,0 +1,70 @@
+# Checks pull requests and main: the portable code with GCC, the Python tests (including the chain from the
+# simulator through the C rule engine to the collector), and the firmware with ESP-IDF 6.1.1. The firmware
+# build runs radio_guard.ld and no_tx.cmake, so an image that links transmit code
+# fails there. No secrets, read-only repository access.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Portable code with GCC
+        run: |
+          cmake -S host -B build-ci -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build-ci -j 2
+          ctest --test-dir build-ci --output-on-failure --no-tests=error
+      - name: Python tests
+        env:
+          CS_REPLAY: ${{ github.workspace }}/build-ci/sentinel_rules_replay
+        run: |
+          python3 --version
+          python3 -m unittest discover -s tools/tests
+          python3 -m unittest discover -s collector/tests -t .
+          python3 -m unittest discover -s sim/tests -t .
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1.1
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        console: [usb, uart]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: "Build firmware/sentinel (${{ matrix.console }} console)"
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd firmware/sentinel
+          uart=()
+          if [ "${{ matrix.console }}" = uart ]; then uart=(-D CONSOLE_UART=1); fi
+          idf.py -B build "${uart[@]}" set-target esp32s3
+          idf.py -B build "${uart[@]}" build
+          idf.py -B build size
+      - name: The image was built with PSRAM and the any-cell decoders
+        shell: bash
+        run: |
+          cd firmware/sentinel/build
+          grep -q '^#define CONFIG_SPIRAM 1' config/sdkconfig.h
+          grep -q '^#define CONFIG_LTE_PHY_ANY_CELL 1' config/sdkconfig.h
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-${{ matrix.console }}
+          path: |
+            firmware/sentinel/build/bootloader/bootloader.bin
+            firmware/sentinel/build/partition_table/partition-table.bin
+            firmware/sentinel/build/sentinel.bin
+            firmware/sentinel/build/flash_args
+          if-no-files-found: error

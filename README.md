@@ -1,5 +1,126 @@
 # cell-sentinel
 
-Receive-only ESP32-S3 nodes that log nearby cells and flag unusual ones
+Cheap ESP32-S3 nodes that listen to the LTE and 5G NR cells around them, learn what is normal where they
+stand, and report cells that are new, moved or inconsistent, with an explained score. A small collector on the
+LAN groups the reports into incidents and serves a dashboard. It is a basic rogue-tower detector and an RF
+change log. It is built on [NoModem](https://github.com/jonathanmuller/NoModem)'s receive-only cell scanner.
 
-Early work: nothing here has run on hardware yet.
+**Status, 2026-12-24: host code only.** Nothing has been compiled with ESP-IDF, flashed to a board or measured
+on air. Every detection figure in this repository comes from a simulator.
+
+It cannot tell you an area is clear. It never says "IMSI catcher detected": it says "unusual", with reasons and
+the ordinary explanations.
+
+## Proven so far
+
+"Proven" means a test or a simulation run on a PC (Windows, MSVC). Figures and commands:
+[docs/RESULTS.md](docs/RESULTS.md).
+
+- The record codec: C and Python both reproduce golden frames made by a separate script; HMAC-SHA-256 passes
+  RFC 4231 and SHA-256 the RFC 6234 vectors used.
+- The rule engine, the scan plan and the firmware's portable logic pass their host tests.
+- Records go through the real C rule engine into the real collector, its forwarder and dashboard.
+- In simulation, over 20 evaluation seeds, gate G2 of the architecture is met: a strong unknown cell, a cloned
+  identity, an odd tracking area and a 10-minute drive-by were each detected 20 of 20 times, with 0.075 false
+  incidents per node-week in the benign scenarios. A careful copy of a neighbouring cell was detected 1 of 20
+  times, and only because one node had never heard the real cell. A cell that disappears never raises an incident.
+
+## Not proven
+
+- **The firmware does not exist as a binary.** It needs ESP-IDF 6.1.1 and is meant to be built by GitHub
+  Actions; that workflow has not run. `radio_guard.ld` and `no_tx.cmake` have not checked a real image.
+- Nothing has been built with GCC yet.
+- Scan times, signal levels and their spread, frequency offsets, free RAM, stack use, SIB1 success on US
+  bands, and the antenna at 1.9-2.1 GHz are all unmeasured.
+- The simulator's radio model is assumed. Its false-alert and detection figures are not field figures.
+- All rule weights and thresholds are assumed. None was fitted to real data.
+- No published false-positive rate was found for a fixed broadcast-only LTE/NR monitor
+  ([docs/research/rogue-indicators.md](docs/research/rogue-indicators.md)).
+
+## Known gaps
+
+- After a node's storage is erased, the collector refuses its records as replays but still acknowledges them,
+  so they are discarded until `--reset-node` is run.
+- The node sends no heartbeat during an NR scan step, which may take minutes; the collector may show it as
+  silent.
+- The crystal correction needs 3 cells with a precise measurement; with fewer it must be set by hand.
+- With a UART console, frames are lost while the host is down.
+- Acknowledgements carry no freshness of their own. This does not matter for serial, which has none, and must
+  be settled before a node talks to the collector directly.
+
+## What a node can and cannot see
+
+From the pinned NoModem source and its README, detailed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md):
+
+- 1840-2780 MHz only. Low band, mid band above 2.78 GHz, 2G and 3G are invisible: about 34 % of licensed US
+  MHz is visible (computed, [docs/research/us-bands.md](docs/research/us-bands.md)).
+- Identity (network, tracking area, cell identity) is read only for some LTE FDD cells. Not for TDD, NR,
+  1.4/3/5 MHz or one-port cells.
+- A copy of a real cell on its own frequency and physical cell ID is not seen as a second cell.
+- Uplink is never tuned by the US scan plan, and nothing about phones or subscribers is read or stored.
+
+## Parts
+
+| Path | What |
+|---|---|
+| `components/cell_record` | wire format, HMAC, store-and-forward ring (C11) |
+| `components/sentinel_rules` | baseline and rules, runs on the node (C11) |
+| `components/scan_plan` | what to tune, in which order (C11) |
+| `firmware/sentinel` | the ESP32-S3 application, [its README](firmware/sentinel/README.md) |
+| `collector` | LAN ingest, SQLite, incidents, dashboard, [its README](collector/README.md) |
+| `sim` | made-up city, scanner model, scoring and end-to-end runs |
+| `tools/cell_record.py` | the codec in Python |
+
+## Run the tests
+
+Clone with `git submodule update --init` if you want to build the firmware; the host tests do not need it.
+Python 3.12, standard library only.
+
+Windows (Visual Studio 2022 Build Tools, CMake, Ninja), from the repository root:
+
+```
+tools\hosttest.cmd build-host
+set CS_REPLAY=build-host\sentinel_rules_replay.exe
+py -3 -m unittest discover -s tools/tests
+py -3 -m unittest discover -s collector/tests -t .
+py -3 -m unittest discover -s sim/tests -t .
+```
+
+Linux (GCC; this is what CI runs, not yet tried):
+
+```
+cmake -S host -B build-host -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-host -j 2
+ctest --test-dir build-host --output-on-failure
+export CS_REPLAY=$PWD/build-host/sentinel_rules_replay
+python3 -m unittest discover -s tools/tests
+python3 -m unittest discover -s collector/tests -t .
+python3 -m unittest discover -s sim/tests -t .
+```
+
+Without `CS_REPLAY` the tests of the chain through the C rule engine are skipped and say so.
+
+Measure in simulation (20 seeds took about 10 minutes with 7 jobs on a 12-thread PC):
+
+```
+py -3 -m sim.e2e --replay build-host\sentinel_rules_replay.exe --seeds 1001-1020 --jobs 6 --out out.json
+```
+
+## Run the collector
+
+See [collector/README.md](collector/README.md). It listens on loopback unless told otherwise, has no login,
+makes no outbound connection and looks no cell up anywhere.
+
+## Limits and rules of use
+
+- Receive only. The build is meant to fail if transmit code of the SDR, Wi-Fi, Bluetooth or ESP-NOW is linked.
+  `force_txon_mode` stays linked and uncalled, and whether the PHY calibration at boot radiates has not been
+  measured.
+- Scan data says where your nodes are. Keep it on your LAN.
+- Check what the law where you are says about receiving cell broadcasts before you run a node. This project
+  has not looked into it.
+
+## Licence
+
+AGPL-3.0-or-later ([LICENSE](LICENSE)), because the scanner uses srsRAN-derived code. `esp_sdr`, linked into
+the firmware, is GPL-3.0-or-later.

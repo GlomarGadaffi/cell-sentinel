@@ -1,6 +1,7 @@
 # cell-sentinel architecture
 
-Written 2026-12-24. Nothing described here is built, compiled for the ESP32-S3 or run on hardware.
+Written 2026-12-24. The portable code, simulator and collector are built and tested on a PC
+([RESULTS.md](RESULTS.md)). Nothing is compiled for the ESP32-S3 or run on hardware.
 The public headers under `components/*/include/` freeze the C interfaces; this document freezes the rest.
 Where this document and `docs/research/` differ, this document applies.
 
@@ -105,7 +106,7 @@ The real schema will differ.
 | Scan task / PHY worker stacks | 16 KB / 6 KB | internal |
 | 15/20 MHz turbo workspace (upstream, per decode) | 128 KB | PSRAM |
 | Rule table, 128 cells x 160 B | 20 KB | PSRAM, allocated once at start |
-| Ring, 512 slots x 206 B | 103 KB | PSRAM, allocated once at start |
+| Ring, 512 slots x 205 B | 103 KB | PSRAM, allocated once at start |
 | This project's other internal static data | at most 8 KB (target) | internal |
 
 PSRAM is required. It is needed for 15/20 MHz SIB1 anyway.
@@ -451,7 +452,9 @@ All weights and thresholds are assumed.
 - collector: replay, forged tag, wrong key, oversized and split reads, HTML injection strings in node names,
   expiry, ack only after commit, loopback default.
 - sim: determinism, scanner limits (no SIB1 where section 5 forbids it, merges, 32-cell cap).
-- System: `sim.score` over scenarios and seeds (gate G2).
+- System: `sim.e2e` over scenarios and seeds (gate G2): the simulator, the codec, the C rule engine through
+  `sentinel_rules_replay`, the collector over loopback, then ground truth. `sim/tests/test_e2e.py` needs the
+  built replay tool named in `CS_REPLAY`.
 
 ## 10. Go or no-go gates
 
@@ -484,7 +487,7 @@ All weights and thresholds are assumed.
 
 ## 12. Not verified
 
-No firmware exists. Nothing has been measured on an ESP32-S3: timing, level and offset spread, free RAM,
+No firmware image exists (the sources are not compiled). Nothing has been measured on an ESP32-S3: timing, level and offset spread, free RAM,
 SIB1 success on US bands (upstream reports reception in bands 1, 3 and 7 only, `NM/README.md`), and the
 antenna at 1.9-2.1 GHz. Weights, thresholds, record rates and learning time are assumptions. No published
 false-positive rate was found for a fixed broadcast-only LTE/NR monitor (`research/rogue-indicators.md`).
